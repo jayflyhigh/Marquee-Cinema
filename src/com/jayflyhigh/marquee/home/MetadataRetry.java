@@ -20,6 +20,7 @@ public final class MetadataRetry {
   if(activeCount()>=MAX_ACTIVE)return false;
   if(e==null){e=new Entry();entries.put(key,e);}e.running=true;return true;
  }
+ public void cancel(String key){entries.remove(key);}
  public int activeCount(){int count=0;for(Entry e:entries.values())if(e.running)count++;return count;}
  public boolean active(String key){Entry e=entries.get(key);return e!=null&&e.running;}
  public long next(String key){Entry e=entries.get(key);return e==null?0:e.next;}

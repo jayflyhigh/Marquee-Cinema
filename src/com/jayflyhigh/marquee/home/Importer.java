@@ -32,8 +32,27 @@ public class Importer {
  }
  private static String norm(String s){return s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]","");}
  private static boolean matches(String q,String t){if(q.isEmpty()||t.isEmpty())return false;if(PosterSearch.exactMovieTitle(q,t))return true;String a=norm(q.replaceFirst("(?i)\\s+(?:movie|film)\\s+(?:19|20)\\d{2}$","").replaceFirst("\\s*\\(?(?:19|20)\\d{2}\\)?$","")),b=norm(t.replaceFirst("(?i)\\s*\\(.*?\\)$",""));return !a.isEmpty()&&!b.isEmpty()&&(a.equals(b)||(a.length()>=5&&b.equals(a+"film"))||(a.length()>=5&&a.equals(b+"movie")));}
- private static boolean goodUrl(String s){try{URL u=new URL(s);String h=u.getHost().toLowerCase(Locale.ROOT);return u.getProtocol().equals("https")&&!h.isEmpty()&&h.contains(".")&&!h.equals("localhost")&&!h.endsWith(".local")&&!h.matches("[0-9.]+")&&!h.contains(":");}catch(Exception e){return false;}}
- private static Document get(String url)throws IOException{if(!goodUrl(url))throw new IOException("Unsupported link");return Jsoup.connect(url).userAgent(UA).header("Accept-Language","en-US,en;q=0.9").timeout(6500).maxBodySize(3500000).followRedirects(true).get();}
+ private static boolean goodUrl(String s){return NetworkSafety.syntax(s);}
+ private static Document get(String url)throws IOException{return safeDocument(url,UA,3500000);}
+ private static final Map<String,CachedDocument> DOCUMENT_CACHE=new LinkedHashMap<String,CachedDocument>(8,.75f,true){
+  @Override protected boolean removeEldestEntry(Map.Entry<String,CachedDocument> eldest){return size()>6;}
+ };
+ private static final class CachedDocument{
+  final Document document;final long expires;
+  CachedDocument(Document document){this.document=document;expires=System.currentTimeMillis()+180000;}
+ }
+ private static Document safeDocument(String url,String ua,int limit)throws IOException{
+  String key=ua+"|"+url; synchronized(DOCUMENT_CACHE){CachedDocument entry=DOCUMENT_CACHE.get(key);if(entry!=null&&entry.expires>System.currentTimeMillis())return entry.document.clone();}
+  for(int redirects=0;redirects<6;redirects++){
+   if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+   NetworkSafety.check(url);
+   org.jsoup.Connection.Response response=Jsoup.connect(url).userAgent(ua).header("Accept-Language","en-US,en;q=0.9").timeout(6500).maxBodySize(limit).followRedirects(false).ignoreHttpErrors(true).execute();
+   if(response.statusCode()>=300&&response.statusCode()<400){String next=response.header("Location");if(next==null)throw new IOException("Missing redirect");url=new URL(new URL(url),next).toString();continue;}
+   if(response.statusCode()<200||response.statusCode()>=300)throw new IOException("HTTP "+response.statusCode());
+   byte[] bytes=response.bodyAsBytes();if(bytes.length>=limit)throw new IOException("Page exceeds size limit");
+   Document document=response.parse();if(bytes.length<=750000){synchronized(DOCUMENT_CACHE){DOCUMENT_CACHE.put(key,new CachedDocument(document.clone()));}}return document;
+  }throw new IOException("Too many redirects");
+ }
  private static String meta(Document d,String key){Element e=d.selectFirst("meta[property='"+key+"'],meta[name='"+key+"'],meta[itemprop='"+key+"']");return e==null?"":e.attr("content").trim();}
  private static String choose(String a,String b){return a==null||a.trim().isEmpty()?b:a;}
  private static String text(Element e){return e==null?"":e.text().trim();}
@@ -101,7 +120,7 @@ public class Importer {
   imgs.verifiedStills.addAll(CoverSearch.pageCandidates(d,m.title,m.release));
  }
  public Movie run(String raw){
-  String link=findUrl(raw);Movie m=new Movie();m.id=UUID.randomUUID().toString();m.link=link;m.title=queryTitle(link,raw);m.release=sharedYear(link,raw);URLs imgs=new URLs();Document d=null;String resolved=link,wiki="";
+  String link=findUrl(raw);Movie m=new Movie();m.id=UUID.randomUUID().toString();m.link=goodUrl(link)?link:"";m.title=queryTitle(link,raw);m.release=sharedYear(link,raw);URLs imgs=new URLs();Document d=null;String resolved=link,wiki="";
   if(!link.isEmpty())try{d=get(link);resolved=d.location();String query=queryTitle(resolved,raw);if(!query.isEmpty()&&MovieTitle.searchLink(resolved))m.title=query;String host=MovieTitle.host(resolved);
    if(host.endsWith("wikipedia.org")){wiki(d,m,imgs,true);}
    else if(MovieTitle.searchLink(resolved)){google(d,m,imgs);imgs.imdb=linkTo(d,"imdb.com","/title/tt[0-9]+/?");wiki=linkTo(d,"wikipedia.org","/wiki/[^:]+");}
@@ -152,13 +171,13 @@ public class Importer {
  }
  private List<PosterSearch.Candidate> publicPosterResults(String page,String title,String release){
   try{String desktop="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-   Document doc=Jsoup.connect(page).userAgent(desktop).header("Accept-Language","en-US,en;q=0.9").timeout(6500).maxBodySize(4500000).followRedirects(true).get();return PosterSearch.broadCandidates(doc,title,release);
+   Document doc=safeDocument(page,desktop,4500000);return PosterSearch.broadCandidates(doc,title,release);
   }catch(Exception e){return Collections.emptyList();}
  }
  /** Prefer exact film-page primary artwork; only after checking both image
   * search providers consider a title-related fallback image. */
  public PosterResult findPoster(String title,String release,String id,String sharedLink){
-  if(title==null||title.trim().isEmpty())return NO_POSTER;
+  if(Thread.currentThread().isInterrupted()||title==null||title.trim().isEmpty())return NO_POSTER;
   String name=id+"_poster_v20_"+UUID.randomUUID();
   long primaryDeadline=System.currentTimeMillis()+54000L;
   // TMDB public HTML cards include title, year, stable movie/TV ID and
@@ -343,7 +362,7 @@ public class Importer {
  }
  private Document publicImageResults(String url)throws IOException{
   String desktop="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-  return Jsoup.connect(url).userAgent(desktop).header("Accept-Language","en-US,en;q=0.9").timeout(6500).maxBodySize(4500000).followRedirects(true).get();
+  return safeDocument(url,desktop,4500000);
  }
  /** Save a movie-specific Google search result, even if the page does
   * not explicitly label it a movie still. Prefer full-size landscape images;
@@ -362,7 +381,7 @@ public class Importer {
   return NO_COVER;
  }
  public CoverResult findCover(String title,String release,String id,String sharedLink,String imdbUrl){
-  if(title==null||title.trim().isEmpty())return NO_COVER;
+  if(Thread.currentThread().isInterrupted()||title==null||title.trim().isEmpty())return NO_COVER;
   String file=id+"_cover_verified_"+UUID.randomUUID();
   // Keep the high-confidence stage bounded, so an inaccessible catalog
   // cannot consume the time reserved for the user's Google fallback.
@@ -432,10 +451,7 @@ public class Importer {
   String url=ArtworkSearch.resolve(referer==null||referer.isEmpty()?"https://www.google.com/":referer,raw);
   if(!ArtworkSearch.isImageUrl(url))throw new IOException("Not an image URL");
   if(url.startsWith("data:image/")){if(url.length()>15*1024*1024)throw new IOException("Image too large");return android.util.Base64.decode(url.substring(url.indexOf(",")+1),android.util.Base64.DEFAULT);}
-  URLConnection c=new URL(url).openConnection();c.setConnectTimeout(3500);c.setReadTimeout(3500);c.setRequestProperty("User-Agent",UA);
-  c.setRequestProperty("Accept","image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.2");
-  if(referer!=null&&referer.startsWith("https://"))c.setRequestProperty("Referer",referer);
-  try(InputStream in=c.getInputStream()){return readLimited(in,12*1024*1024);}
+  return NetworkSafety.download(url,UA,"image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8",12*1024*1024,3500);
  }
  public String saveAutoImage(String url,String referer,String name,ArtworkSearch.Kind kind){
   try{byte[] data=downloadImage(url,referer);BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,bounds);
@@ -447,8 +463,8 @@ public class Importer {
  public String saveSelectedImage(String url,String referer,String name,boolean landscape){try{return saveBitmap(downloadImage(url,referer),name,landscape);}catch(Exception e){return "";}}
  public static byte[] readLimited(InputStream in,int max)throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>max)throw new IOException("Image too large");out.write(buf,0,n);}return out.toByteArray();}
  public String saveBitmap(byte[] data,String name,boolean landscape){
-  try{BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,o);if(o.outWidth<80||o.outHeight<80)return "";if(landscape&&(o.outWidth<160||o.outHeight<90||(double)o.outWidth/o.outHeight<1.35))return "";
-   o.inJustDecodeBounds=false;o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>1800)o.inSampleSize*=2;Bitmap b=BitmapFactory.decodeByteArray(data,0,data.length,o);if(b==null)return "";File dir=new File(context.getFilesDir(),"art");dir.mkdirs();File f=new File(dir,name+".jpg");try(FileOutputStream out=new FileOutputStream(f)){b.compress(Bitmap.CompressFormat.JPEG,92,out);}b.recycle();return f.getAbsolutePath();
+  try{BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,o);if(o.outWidth<80||o.outHeight<80||o.outWidth>16000||o.outHeight>16000||(long)o.outWidth*o.outHeight>100000000L)return "";if(landscape&&(o.outWidth<160||o.outHeight<90||(double)o.outWidth/o.outHeight<1.35))return "";
+   o.inJustDecodeBounds=false;o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>1800)o.inSampleSize*=2;Bitmap b=BitmapFactory.decodeByteArray(data,0,data.length,o);if(b==null)return "";ByteArrayOutputStream out=new ByteArrayOutputStream();try{if(!b.compress(Bitmap.CompressFormat.JPEG,92,out))return "";return ArtworkFiles.store(context,out.toByteArray()).getAbsolutePath();}finally{b.recycle();}
   }catch(Exception ignored){return "";}
  }
 }

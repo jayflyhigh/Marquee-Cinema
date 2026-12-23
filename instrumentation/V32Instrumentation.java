@@ -1,0 +1,169 @@
+package com.jayflyhigh.marquee.cinema.test;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.os.*;
+import android.view.*;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.*;
+import org.json.*;
+import java.io.*;
+import java.lang.reflect.*;
+import java.time.*;
+import java.util.*;
+
+/** Runs against an installed development build on a disposable API 35+ emulator. */
+public final class V32Instrumentation extends Instrumentation {
+ private Activity activity;private Context context;private int checks;
+ @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+ @Override public void onStart(){
+  Bundle result=new Bundle();
+  try{
+   context=getTargetContext();seed();android.accessibilityservice.AccessibilityServiceInfo info=getUiAutomation().getServiceInfo();info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS|android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;getUiAutomation().setServiceInfo(info);
+   Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(context.getPackageName(),"com.jayflyhigh.marquee.home.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+   activity=startActivitySync(intent);idle();
+   check(stage().equals("home"),"launch Movies");
+   posterGestures();
+   ListView list=(ListView)field(activity,"homeListView");check(list!=null&&list.getAdapter().getCount()==120&&list.getChildCount()<120,"home list virtualized");
+   clickDescription("Expand Fixture 0 poster");idle();check(stage().equals("home"),"poster does not open receipt");
+   sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);idle();
+   clickDescription("Open Fixture 0 receipt");idle();check(stage().equals("receipt"),"ticket opens receipt");
+   check(textExists("Receipt"),"receipt title");
+   sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();check(stage().equals("home"),"receipt back returns home");check("Drama".equals(field(activity,"activeGenre")),"genre preserved");
+   clickDescription("Open Fixture 0 receipt");idle();clickText("Change showtime");idle();check(stage().equals("showtimes"),"ticket editor");
+   main(()->{try{invoke(activity,"customTime",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
+   clickAccessible("Enter time with keyboard");idle();
+   AccessibilityNodeInfo hour=nodeByHint("Hour"),minute=nodeByHint("Minute");
+   check(hour!=null&&minute!=null,"manual time fields visible");setText(hour,"9");setText(minute,"17");clickAccessible("PM");clickAccessible("Confirm");idle();
+   check(stage().equals("tickets"),"custom time continues to tickets");check(((Integer)field(activity,"selectedMinute"))==1277,"exact custom time retained");
+   sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();check(stage().equals("showtimes")&&((Integer)field(activity,"selectedMinute"))==1277,"Back retains custom time");
+   // Start a genuine fresh import of the same movie, with a different screening ID.
+   JSONObject original=movies().getJSONObject(0);
+   String originalId=original.getString("id");
+   int originalMinute=original.getInt("minute");
+   main(()->{try{
+    Class<?> movieType=activity.getClassLoader().loadClass("com.jayflyhigh.marquee.home.Movie");
+    JSONObject copy=new JSONObject(original.toString()).put("id","another-fixture");
+    Object imported=movieType.getConstructor(JSONObject.class).newInstance(copy);
+    invoke(activity,"initDraft",new Class<?>[]{movieType},imported);
+    Field dayField=activity.getClass().getDeclaredField("day");dayField.setAccessible(true);dayField.set(activity,LocalDate.now().plusDays(2));
+    invoke(activity,"chooseTime",new Class<?>[]{int.class},1277);
+   }catch(Exception e){throw new RuntimeException(e);}});idle();
+   check(stage().equals("tickets"),"fresh import opens ticket selection");
+   clickDescription("Add Adult ticket");idle();clickText("Save");idle();
+   awaitDuplicateChoices();
+   clickAccessible("Cancel");idle();
+   check(stage().equals("tickets")&&movies().length()==120,"cancel retains draft without saving duplicate");
+   clickText("Save");idle();awaitDuplicateChoices();
+   clickAccessible("Create another screening");idle();
+   JSONArray films=movies();check(films.length()==121,"duplicate creates independent screening");
+   JSONObject originalSaved=null,additional=null;
+   for(int i=0;i<films.length();i++){
+    JSONObject item=films.getJSONObject(i);
+    if(originalId.equals(item.getString("id")))originalSaved=item;
+    if("another-fixture".equals(item.getString("id")))additional=item;
+   }
+   check(originalSaved!=null&&originalSaved.getInt("minute")==originalMinute,"original screening time preserved");
+   check(additional!=null&&additional.getInt("minute")==1277,"second screening has independent ID and time");
+   // Validate portable archive round trip without leaving the test device.
+   ClassLoader loader=activity.getClassLoader();Class<?> backup=loader.loadClass("com.jayflyhigh.marquee.home.BackupArchive");
+   ByteArrayOutputStream bytes=new ByteArrayOutputStream();SharedPreferences prefs=context.getSharedPreferences("marquee",0);
+   Method export=backup.getDeclaredMethod("exportTo",Context.class,OutputStream.class,String.class,String.class,String.class);export.setAccessible(true);
+   export.invoke(null,context,bytes,films.toString(),prefs.getString("genres","[]"),prefs.getString("locations","[]"));
+   Method read=backup.getDeclaredMethod("read",Context.class,InputStream.class);read.setAccessible(true);
+   Object restored=read.invoke(null,context,new ByteArrayInputStream(bytes.toByteArray()));
+   check(((List<?>)field(restored,"movies")).size()==121,"backup restores all screenings");
+   // With permission revoked, a due notification must not be marked delivered.
+   if(Build.VERSION.SDK_INT>=33&&context.checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+    JSONObject first=films.getJSONObject(0);String id=first.getString("id");long due=System.currentTimeMillis()-60000;
+    first.put("reminderEnabled",true).put("date",LocalDate.now().toString()).put("minute",LocalTime.now().getHour()*60+LocalTime.now().getMinute());
+    prefs.edit().putString("movies",films.toString()).commit();
+    SharedPreferences alarms=context.getSharedPreferences("marquee_reminders",0);alarms.edit().putLong("due:"+id,due).putString("signature:"+id,first.getString("date")+"|"+first.getInt("minute")).remove("last:"+id).commit();
+    Class<?> reminders=loader.loadClass("com.jayflyhigh.marquee.home.MovieReminders");Method fire=reminders.getDeclaredMethod("fire",Context.class,String.class,long.class);fire.setAccessible(true);fire.invoke(null,context,id,due);
+    check(!alarms.contains("last:"+id)&&"blocked".equals(alarms.getString("status:"+id,"")),"blocked permission not delivered");
+   }
+   result.putString("stream","\n"+checks+" Marquee Android device checks passed.\n");finish(Activity.RESULT_OK,result);
+  }catch(Throwable t){result.putString("stream","\nFAILED: "+android.util.Log.getStackTraceString(t)+"\n");finish(Activity.RESULT_CANCELED,result);}
+ }
+ private void seed()throws Exception{
+  File art=new File(context.getFilesDir(),"art");art.mkdirs();File file=new File(art,"fixture.jpg");
+  Bitmap image=Bitmap.createBitmap(150,225,Bitmap.Config.ARGB_8888);image.eraseColor(0xff9fe4d6);try(FileOutputStream out=new FileOutputStream(file)){image.compress(Bitmap.CompressFormat.JPEG,90,out);}image.recycle();
+  JSONArray films=new JSONArray();for(int i=0;i<120;i++)films.put(new JSONObject().put("id","fixture-"+i).put("title","Fixture "+i).put("date",LocalDate.now().plusDays(1).toString()).put("minute",900).put("description","A fictional film created as a stable automated cinema test fixture.").put("duration","90 MIN").put("rating","PG").put("release","Jan 1, 2025").put("genre","Drama").put("location","Living Room").put("tickets",new JSONArray("[1,0,0]")).put("poster",file.getAbsolutePath()).put("cover",file.getAbsolutePath()).put("posterOrigin","manual").put("coverOrigin","manual").put("reminderEnabled",false));
+  context.getSharedPreferences("marquee",0).edit().clear().putString("movies",films.toString()).putString("filter","Drama").putString("genres","[\"Drama\"]").putString("locations","[\"Living Room\"]").putBoolean("askedNotification",true).commit();
+  context.getSharedPreferences("marquee_reminders",0).edit().clear().commit();
+ }
+ /** Exercise the real View with pointer IDs, including lifting the first finger. */
+ private void posterGestures(){
+  main(()->{
+   try{
+    Class<?> type=activity.getClassLoader().loadClass("com.jayflyhigh.marquee.home.PosterViewer$ZoomPoster");
+    Constructor<?> ctor=type.getDeclaredConstructor(Context.class,Dialog.class,android.graphics.drawable.ColorDrawable.class,RectF.class);
+    ctor.setAccessible(true);
+    ImageView poster=(ImageView)ctor.newInstance(activity,new Dialog(activity),new android.graphics.drawable.ColorDrawable(Color.BLACK),new RectF(20,20,100,180));
+    poster.layout(0,0,400,800);
+    Bitmap artwork=Bitmap.createBitmap(400,800,Bitmap.Config.ARGB_8888);
+    artwork.setDensity(Bitmap.DENSITY_NONE);
+    poster.setImageBitmap(artwork);
+    long time=SystemClock.uptimeMillis();
+    gesture(poster,time,MotionEvent.ACTION_DOWN,new int[]{4},new float[]{100,300});
+    gesture(poster,time,MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),new int[]{4,9},new float[]{100,300,200,300});
+    gesture(poster,time,MotionEvent.ACTION_MOVE,new int[]{4,9},new float[]{50,300,250,300});
+    float[] point={150,300};poster.getImageMatrix().mapPoints(point);
+    check(Math.abs(point[0]-150)<1&&Math.abs(point[1]-300)<1,"pinch anchored to finger midpoint");
+    float[] before=new float[9];poster.getImageMatrix().getValues(before);
+    check(Math.abs(before[Matrix.MSCALE_X]-2)<.01f,"two-finger zoom reaches 2x");
+    gesture(poster,time,MotionEvent.ACTION_POINTER_UP,new int[]{4,9},new float[]{50,300,250,300});
+    gesture(poster,time,MotionEvent.ACTION_MOVE,new int[]{9},new float[]{260,310});
+    float[] after=new float[9];poster.getImageMatrix().getValues(after);
+    check(Math.abs(after[Matrix.MTRANS_X]-before[Matrix.MTRANS_X]-10)<1
+      &&Math.abs(after[Matrix.MTRANS_Y]-before[Matrix.MTRANS_Y]-10)<1,"lifting first finger rebases single-finger pan");
+    gesture(poster,time,MotionEvent.ACTION_UP,new int[]{9},new float[]{260,310});
+    check(!(Boolean)field(poster,"closing"),"pinch never accidentally dismisses viewer");
+    invoke(poster,"dispose",new Class<?>[0]);
+   }catch(Exception e){throw new RuntimeException(e);}
+  });
+ }
+ private static void gesture(View view,long time,int action,int[] ids,float[] positions){
+  MotionEvent.PointerProperties[] properties=new MotionEvent.PointerProperties[ids.length];
+  MotionEvent.PointerCoords[] coords=new MotionEvent.PointerCoords[ids.length];
+  for(int i=0;i<ids.length;i++){
+   properties[i]=new MotionEvent.PointerProperties();properties[i].id=ids[i];properties[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
+   coords[i]=new MotionEvent.PointerCoords();coords[i].x=positions[i*2];coords[i].y=positions[i*2+1];coords[i].pressure=1;coords[i].size=1;
+  }
+  MotionEvent event=MotionEvent.obtain(time,SystemClock.uptimeMillis(),action,ids.length,properties,coords,0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+  try{view.onTouchEvent(event);}finally{event.recycle();}
+ }
+ private JSONArray movies()throws Exception{return new JSONArray(context.getSharedPreferences("marquee",0).getString("movies","[]"));}
+ private void check(boolean condition,String label){if(!condition)throw new AssertionError(label);checks++;}
+ private void main(Runnable runnable){runOnMainSync(runnable);}
+ private void idle()throws Exception{waitForIdleSync();Thread.sleep(250);waitForIdleSync();}
+ private String stage()throws Exception{return (String)field(activity,"stage");}
+ private static Object field(Object object,String name)throws Exception{Field f=object.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(object);}
+ private static Object invoke(Object object,String name,Class<?>[] types,Object... args)throws Exception{Method m=object.getClass().getDeclaredMethod(name,types);m.setAccessible(true);return m.invoke(object,args);}
+ private View find(View view,String value,boolean desc){CharSequence text=desc?view.getContentDescription():view instanceof TextView?((TextView)view).getText():null;if(value.contentEquals(text==null?"":text))return view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++){View found=find(group.getChildAt(i),value,desc);if(found!=null)return found;}}return null;}
+ private boolean textExists(String text){final boolean[] found={false};main(()->found[0]=find(activity.getWindow().getDecorView(),text,false)!=null);return found[0];}
+ private void clickDescription(String value){main(()->{View view=find(activity.getWindow().getDecorView(),value,true);if(view==null)throw new AssertionError(value);view.performClick();});}
+ private void clickText(String value){main(()->{View view=find(activity.getWindow().getDecorView(),value,false);if(view==null)throw new AssertionError(value);view.performClick();});}
+ private AccessibilityNodeInfo search(AccessibilityNodeInfo node,String value,boolean hint){if(node==null)return null;CharSequence t=hint?node.getHintText():node.getText();if(value.equalsIgnoreCase(t==null?"":t.toString())||(!hint&&value.contentEquals(node.getContentDescription()==null?"":node.getContentDescription()))||(!hint&&value.equalsIgnoreCase("Confirm")&&"android:id/button1".equals(node.getViewIdResourceName())))return node;for(int i=0;i<node.getChildCount();i++){AccessibilityNodeInfo found=search(node.getChild(i),value,hint);if(found!=null)return found;}return null;}
+ private AccessibilityNodeInfo nodeByHint(String value)throws Exception{for(int i=0;i<10;i++){AccessibilityNodeInfo n=search(getUiAutomation().getRootInActiveWindow(),value,true);if(n!=null)return n;Thread.sleep(200);}return null;}
+ private void awaitDuplicateChoices()throws Exception{
+  for(int i=0;i<25;i++){
+   AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+   if(search(root,"Movie already saved",false)!=null
+     &&search(root,"Update existing screening",false)!=null
+     &&search(root,"Create another screening",false)!=null
+     &&search(root,"Cancel",false)!=null){check(true,"all duplicate screening choices visible");return;}
+   Thread.sleep(200);
+  }throw new AssertionError("Duplicate screening dialog does not expose all three choices");
+ }
+ private void clickAccessible(String text)throws Exception{
+  for(int i=0;i<25;i++){
+   AccessibilityNodeInfo node=search(getUiAutomation().getRootInActiveWindow(),text,false);
+   if(node==null)for(android.view.accessibility.AccessibilityWindowInfo window:getUiAutomation().getWindows()){node=search(window.getRoot(),text,false);if(node!=null)break;}
+   while(node!=null){if(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;node=node.getParent();}
+   Thread.sleep(200);
+  }throw new AssertionError("Control not found: "+text);
+ }
+ private void setText(AccessibilityNodeInfo node,String value){Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value);check(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args),"enter "+value);}
+}

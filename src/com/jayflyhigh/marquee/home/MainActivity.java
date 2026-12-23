@@ -25,22 +25,22 @@ import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
  private static final int BG=0xff101216,PANEL=0xff1b1e24,PANEL2=0xff252a32,WHITE=0xfff6f7f8,MUTED=0xffa9b1bc,ACCENT=0xff9fe4d6,LINE=0xff353c45;
- private static final String ALL=GenreChoices.ALL; private static final int PICK_IMAGE=801,PICK_ALARM=802,ALLOW_NOTIFICATIONS=803;
- private LinearLayout root,timeContent; private ScrollView showView,receiptView,homeListView;private TextView dateBtn,locBtn,locHeader,savedScreening;
+ private static final String ALL=GenreChoices.ALL; private static final int PICK_IMAGE=801,PICK_ALARM=802,ALLOW_NOTIFICATIONS=803,EXPORT_BACKUP=804,IMPORT_BACKUP=805;
+ private LinearLayout root,timeContent; private ScrollView showView,receiptView;private ListView homeListView;private int homePosition=0,homeOffset=0;private String homeGenre="";private final PosterImageLoader imageLoader=new PosterImageLoader();private TextView dateBtn,locBtn,locHeader,savedScreening;
  private android.content.SharedPreferences prefs;private final ArrayList<Movie> movies=new ArrayList<>();private final ArrayList<String> genres=new ArrayList<>(),locations=new ArrayList<>();
  private String activeGenre=ALL,stage="home";private Movie draft;private LocalDate day;private String location="Living Room";private int selectedMinute=-1;private boolean showPm=false;private int[] counts={0,0,0};
- private int importToken=0,showScroll=0;private String pendingImage="poster",pendingReminderId="",receiptId="",returnReceiptId="";private int receiptScroll=0;
- private boolean lastExactPermission,notificationPromptActive=false;
+ private int importToken=0,showScroll=0;private Future<?> importJob;private String pendingImage="poster",pendingReminderId="",receiptId="",returnReceiptId="";private int receiptScroll=0;
+ private boolean lastExactPermission,notificationPromptActive=false,backupBusy=false;
  private Dialog genreMenu;private GenreAdapter genreAdapter;
- private final ExecutorService pool=Executors.newCachedThreadPool();
+ private final ExecutorService pool=Executors.newFixedThreadPool(3);
  private final ExecutorService artPool=Executors.newFixedThreadPool(3);
  private final ExecutorService coverPool=Executors.newFixedThreadPool(2);
  private final ExecutorService metadataPool=Executors.newFixedThreadPool(2);
  private final MetadataRetry metadataRetry=new MetadataRetry();private boolean foreground=false;private String metadataFollowId="";
  private final ArrayDeque<BrowserCoverJob> coverQueue=new ArrayDeque<>();private BrowserCoverJob browserCover;private WebView coverWeb;
- private final HashSet<String> activeArtwork=new HashSet<>(),attemptedArtwork=new HashSet<>();
+ private final HashSet<String> activeArtwork=new HashSet<>(),attemptedArtwork=new HashSet<>();private final Map<String,Future<?>> lookupJobs=new HashMap<>();
  private WebView artworkView; private boolean artworkPickBusy=false;private final android.os.Handler clockHandler=new android.os.Handler(android.os.Looper.getMainLooper());private long clockMinute=-1;
- private final Runnable clockRefresh=new Runnable(){public void run(){long slot=System.currentTimeMillis()/60000L;if("showtimes".equals(stage)&&slot!=clockMinute&&draft!=null&&day!=null){LocalDate today=LocalDate.now();if(day.isBefore(today)||day.getYear()!=today.getYear())day=today;refreshTimes(true);}clockHandler.postDelayed(this,15000);}};
+ private final Runnable clockRefresh=new Runnable(){public void run(){long slot=System.currentTimeMillis()/60000L;if("showtimes".equals(stage)&&slot!=clockMinute&&draft!=null&&day!=null){LocalDate today=LocalDate.now();if(day.isBefore(today))day=today;refreshTimes(true);}clockHandler.postDelayed(this,15000);}};
  /** A foreground tick replaces manual Retry buttons. A completed pass
   * schedules the next attempt in MetadataRetry, so repeated receipt
   * redraws never launch duplicate requests. Other network work remains
@@ -56,19 +56,65 @@ public class MainActivity extends Activity {
   clockHandler.postDelayed(this,needs?1000:10000);
  }};
  @Override public void onCreate(Bundle state){
-  super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);prefs=getSharedPreferences("marquee",MODE_PRIVATE);load();
-  pendingReminderId=state==null?"":state.getString("pendingReminderId","");metadataFollowId=state==null?"":state.getString("metadataFollowId","");lastExactPermission=MovieReminders.exactAllowed(this);MovieReminders.rebuild(this,true);
+  super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);prefs=getSharedPreferences("marquee",MODE_PRIVATE);load();homePosition=prefs.getInt("homePosition",0);homeOffset=prefs.getInt("homeOffset",0);homeGenre=activeGenre;if(state==null)state=restoreDraft();
+  pendingReminderId=state==null?"":state.getString("pendingReminderId","");metadataFollowId=state==null?"":state.getString("metadataFollowId","");lastExactPermission=MovieReminders.exactAllowed(this);scheduleCleanup();
   if(state!=null&&state.containsKey("receiptId")){Movie saved=savedById(state.getString("receiptId",""));if(saved!=null){receiptScroll=state.getInt("receiptScroll",0);renderReceipt(saved);return;}}
-  if(state!=null&&state.containsKey("draft"))try{returnReceiptId=state.getString("returnReceiptId","");draft=new Movie(new JSONObject(state.getString("draft")));day=LocalDate.parse(state.getString("day"));location=state.getString("location",LocationChoices.first(locations));selectedMinute=state.getInt("minute",-1);showPm=state.getBoolean("showPm",Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now()));counts=state.getIntArray("counts");if(counts==null)counts=new int[]{0,0,0};showScroll=state.getInt("scroll",0);pendingImage=state.getString("pendingImage","poster");requestArtwork(draft,false);if("tickets".equals(state.getString("stage"))&&selectedMinute>=0)tickets();else showtimes();return;}catch(Exception ignored){}
-  home();handleIntent(getIntent());
+  if(state!=null&&state.containsKey("draft"))try{returnReceiptId=state.getString("returnReceiptId","");draft=new Movie(new JSONObject(state.getString("draft")));day=LocalDate.parse(state.getString("day"));if(day.isBefore(LocalDate.now()))day=LocalDate.now();location=state.getString("location",LocationChoices.first(locations));selectedMinute=state.getInt("minute",-1);showPm=state.getBoolean("showPm",Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now()));counts=state.getIntArray("counts");if(counts==null)counts=new int[]{0,0,0};showScroll=state.getInt("scroll",0);pendingImage=state.getString("pendingImage","poster");requestArtwork(draft,false);if("tickets".equals(state.getString("stage"))&&selectedMinute>=0)tickets();else showtimes();handleIntent(getIntent());return;}catch(Exception ignored){}
+  String pending=prefs.getString("pendingImport","");if(!pending.isEmpty()){importMovie(pending);return;}home();handleIntent(getIntent());
  }
  @Override protected void onResume(){super.onResume();foreground=true;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.post(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);clockHandler.postDelayed(clockRefresh,1000);
-  boolean exact=MovieReminders.exactAllowed(this);if(exact!=lastExactPermission){lastExactPermission=exact;MovieReminders.rebuild(this,false);}
+  boolean exact=MovieReminders.exactAllowed(this);boolean unchanged=exact==lastExactPermission;lastExactPermission=exact;pool.submit(()->MovieReminders.rebuild(getApplicationContext(),unchanged));
   clockHandler.postDelayed(()->{if("home".equals(stage)&&pendingReminderId.isEmpty())maybePromptReminderAccess();},350);
  }
- @Override protected void onPause(){foreground=false;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);super.onPause();}
+ @Override protected void onPause(){foreground=false;rememberHome();persistDraft();clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);super.onPause();}
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);handleIntent(i);}
  @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingReminderId",pendingReminderId);b.putString("metadataFollowId",metadataFollowId);if("receipt".equals(stage)&&!receiptId.isEmpty()){b.putString("receiptId",receiptId);b.putInt("receiptScroll",receiptView==null?receiptScroll:receiptView.getScrollY());}if(draft!=null&&!"home".equals(stage)&&day!=null){b.putString("draft",draft.json().toString());b.putString("returnReceiptId",returnReceiptId);b.putString("day",day.toString());b.putString("location",location);b.putInt("minute",selectedMinute);b.putBoolean("showPm",showPm);b.putIntArray("counts",counts);b.putString("stage",stage);b.putString("pendingImage",pendingImage);b.putInt("scroll",showView!=null?showView.getScrollY():showScroll);}}
+ private void cancelAbandonedDraft(){
+  if(draft==null||savedById(draft.id)!=null)return;String prefix=draft.id+"|";
+  Iterator<Map.Entry<String,Future<?>>> iterator=lookupJobs.entrySet().iterator();
+  while(iterator.hasNext()){Map.Entry<String,Future<?>> job=iterator.next();if(job.getKey().startsWith(prefix)){job.getValue().cancel(true);activeArtwork.remove(job.getKey());metadataRetry.cancel(job.getKey());iterator.remove();}}
+  coverQueue.removeIf(job->job.id.equals(draft.id));if(browserCover!=null&&browserCover.id.equals(draft.id)){activeArtwork.remove(browserCover.key);browserCover=null;destroyCoverBrowser();}
+ }
+ private void clearDraft(){if(prefs!=null)prefs.edit().remove("draftState").remove("pendingImport").apply();}
+ private void persistDraft(){
+  if(prefs==null||draft==null||day==null||"home".equals(stage)||"receipt".equals(stage))return;
+  try{JSONObject j=new JSONObject();j.put("movie",draft.json()).put("day",day.toString()).put("location",location).put("minute",selectedMinute).put("pm",showPm).put("stage",stage).put("scroll",showView==null?showScroll:showView.getScrollY()).put("returnReceiptId",returnReceiptId).put("pendingImage",pendingImage);JSONArray tickets=new JSONArray();for(int count:counts)tickets.put(count);j.put("counts",tickets);prefs.edit().putString("draftState",j.toString()).apply();}catch(Exception ignored){}
+ }
+ private Bundle restoreDraft(){
+  try{String raw=prefs.getString("draftState","");if(raw.isEmpty())return null;JSONObject j=new JSONObject(raw);Bundle b=new Bundle();b.putString("draft",j.getJSONObject("movie").toString());b.putString("day",j.getString("day"));b.putString("location",j.getString("location"));b.putString("stage",j.getString("stage"));b.putString("returnReceiptId",j.optString("returnReceiptId"));b.putString("pendingImage",j.optString("pendingImage","poster"));b.putInt("minute",j.getInt("minute"));b.putBoolean("showPm",j.getBoolean("pm"));b.putInt("scroll",j.optInt("scroll"));JSONArray a=j.getJSONArray("counts");b.putIntArray("counts",new int[]{a.getInt(0),a.getInt(1),a.getInt(2)});return b;}catch(Exception e){return null;}
+ }
+ private void backupMenu(){
+  new AlertDialog.Builder(this).setTitle("Cinema backup").setItems(new String[]{"Export backup","Restore backup"},(d,w)->{
+   if(backupBusy){toast("A backup operation is already running");return;}
+   try{Intent intent=new Intent(w==0?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType(w==0?"application/zip":"*/*");if(w==0)intent.putExtra(Intent.EXTRA_TITLE,"Marquee-Cinema-backup-"+LocalDate.now()+".zip");startActivityForResult(intent,w==0?EXPORT_BACKUP:IMPORT_BACKUP);}catch(Exception e){toast("File picker unavailable");}
+  }).show();
+ }
+ private void backupResult(int request,Uri uri){
+  if(uri==null||backupBusy)return;backupBusy=true;
+  if(request==EXPORT_BACKUP){
+   String films=prefs.getString("movies","[]"),g=prefs.getString("genres","[]"),l=prefs.getString("locations","[]");
+   pool.submit(()->{boolean success=false;try(OutputStream output=getContentResolver().openOutputStream(uri,"wt")){if(output==null)throw new IOException("Cannot open backup");BackupArchive.exportTo(this,output,films,g,l);success=true;}catch(Exception ignored){}final boolean ok=success;runOnUiThread(()->{backupBusy=false;if(!isDestroyed())toast(ok?"Cinema backup exported":"Backup failed. Check available space and delete incomplete file.");});});
+  }else{
+   pool.submit(()->{BackupArchive.Restored result=null;try(InputStream input=getContentResolver().openInputStream(uri)){if(input==null)throw new IOException("Missing backup");result=BackupArchive.read(this,input);}catch(Exception ignored){}
+    final BackupArchive.Restored backup=result;runOnUiThread(()->{backupBusy=false;if(isDestroyed())return;if(backup==null){toast("Invalid or incomplete backup. Nothing was restored.");return;}
+     new AlertDialog.Builder(this).setTitle("Restore cinema backup?").setMessage(backup.movies.size()+" screenings found. Existing screenings will be kept; unchanged IDs will be skipped. Conflicting IDs will be imported separately.").setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->mergeBackup(backup)).show();
+    });
+   });
+  }
+ }
+ private void mergeBackup(BackupArchive.Restored backup){
+  int added=0;for(Movie incoming:backup.movies){
+   Movie existing=savedById(incoming.id);
+   if(existing!=null){
+    boolean same=false;for(Movie saved:movies)if(ScreeningIdentity.same(incoming.title,incoming.release,incoming.link,incoming.imdbUrl,saved.title,saved.release,saved.link,saved.imdbUrl)&&incoming.date.equals(saved.date)&&incoming.minute==saved.minute&&incoming.location.equals(saved.location)&&Arrays.equals(incoming.tickets,saved.tickets)){same=true;break;}
+    if(same)continue;
+    incoming.id=UUID.nameUUIDFromBytes((incoming.id+"|"+incoming.date+"|"+incoming.minute+"|"+incoming.location+"|"+Arrays.toString(incoming.tickets)).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    if(savedById(incoming.id)!=null)continue;
+   }
+   movies.add(incoming);added++;
+  }
+  for(String g:backup.genres)addUnique(genres,g);for(String l:backup.locations)addUnique(locations,l);sortGenres();persist();MovieReminders.rebuild(this,false);home();toast(added+" screenings restored");maybePromptReminderAccess();
+ }
  private void load(){boolean cleaned=false;try{JSONArray a=new JSONArray(prefs.getString("movies","[]"));for(int i=0;i<a.length();i++){JSONObject record=a.getJSONObject(i);Movie m=new Movie(record);if(!m.title.equals(record.optString("title"))||!m.release.equals(record.optString("release")))cleaned=true;movies.add(m);}}catch(Exception ignored){}
   genres.addAll(Arrays.asList(Importer.GENRES));addStored(genres,"genres");loadLocations();for(Movie m:movies)for(String g:splitGenres(m.genre))addUnique(genres,g);sortGenres();activeGenre=GenreChoices.canonical(genres,prefs.getString("filter",ALL));if(!GenreChoices.choices(genres,"").contains(activeGenre))activeGenre=ALL;if(cleaned)persist();}
  private void loadLocations(){
@@ -79,10 +125,11 @@ public class MainActivity extends Activity {
   }catch(Exception ignored){stored=null;}
   locations.addAll(LocationChoices.restore(stored));
  }
+ private long lastCleanup=0;private void scheduleCleanup(){long now=System.currentTimeMillis();if(!pool.isShutdown()&&now-lastCleanup>60000){lastCleanup=now;pool.submit(()->ArtworkFiles.cleanup(getApplicationContext()));}}
  private void addStored(ArrayList<String> list,String key){try{JSONArray a=new JSONArray(prefs.getString(key,"[]"));for(int i=0;i<a.length();i++)addUnique(list,a.getString(i));}catch(Exception ignored){}}
  private void addUnique(ArrayList<String> list,String s){s=s.trim();if(s.isEmpty())return;for(String a:list)if(a.equalsIgnoreCase(s))return;list.add(s);}
  private void sortGenres(){genres.sort(String.CASE_INSENSITIVE_ORDER);}
- private void persist(){JSONArray a=new JSONArray();for(Movie m:movies)a.put(m.json());prefs.edit().putString("movies",a.toString()).putString("genres",new JSONArray(genres).toString()).putString("locations",new JSONArray(locations).toString()).putString("filter",activeGenre).apply();if(genreMenu!=null&&genreMenu.isShowing()&&genreAdapter!=null)genreAdapter.refresh();}
+ private void persist(){JSONArray a=new JSONArray();for(Movie m:movies)a.put(m.json());prefs.edit().putString("movies",a.toString()).putString("genres",new JSONArray(genres).toString()).putString("locations",new JSONArray(locations).toString()).putString("filter",activeGenre).apply();if(genreMenu!=null&&genreMenu.isShowing()&&genreAdapter!=null)genreAdapter.refresh();scheduleCleanup();}
  private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private LinearLayout vertical(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
  private LinearLayout horizontal(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.HORIZONTAL);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
@@ -94,16 +141,19 @@ public class MainActivity extends Activity {
  private void divider(LinearLayout p){View v=new View(this);v.setBackgroundColor(LINE);p.addView(v,new LinearLayout.LayoutParams(-1,dp(1)));}
  private TextView button(String s,boolean filled,Runnable action){TextView t=text(s,15,filled?BG:WHITE,true);t.setGravity(Gravity.CENTER);t.setMinHeight(dp(48));pad(t,12,8,12,8);t.setBackground(shape(filled?ACCENT:PANEL,13,filled?0:LINE));t.setClickable(true);t.setFocusable(true);t.setOnClickListener(v->action.run());return t;}
  private TextView iconButton(String s,String desc,Runnable a){TextView t=text(s,26,WHITE,false);t.setGravity(Gravity.CENTER);t.setMinWidth(dp(44));t.setMinHeight(dp(44));t.setContentDescription(desc);t.setOnClickListener(v->a.run());t.setFocusable(true);return t;}
- private void start(String state){if(!"home".equals(state)&&genreMenu!=null)genreMenu.dismiss();if(!"artwork".equals(state)&&artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}stage=state;root=vertical();root.setBackgroundColor(BG);FrameLayout container=new FrameLayout(this);if(coverWeb!=null){if(coverWeb.getParent() instanceof ViewGroup)((ViewGroup)coverWeb.getParent()).removeView(coverWeb);container.addView(coverWeb,new FrameLayout.LayoutParams(-1,-1));}container.addView(root,new FrameLayout.LayoutParams(-1,-1));setContentView(container);if(!"showtimes".equals(state)){showView=null;timeContent=null;}if(!"receipt".equals(state))receiptView=null;if(!"home".equals(state))homeListView=null;}
+ private void refreshHomeRows(){if(homeListView!=null&&homeListView.getAdapter() instanceof BaseAdapter)((BaseAdapter)homeListView.getAdapter()).notifyDataSetChanged();}
+ private void rememberHome(){if(homeListView!=null){homePosition=homeListView.getFirstVisiblePosition();View first=homeListView.getChildAt(0);homeOffset=first==null?0:first.getTop()-homeListView.getPaddingTop();prefs.edit().putInt("homePosition",homePosition).putInt("homeOffset",homeOffset).apply();}}
+ private void start(String state){if("home".equals(stage)&&homeListView!=null)rememberHome();if(!"home".equals(state)&&genreMenu!=null)genreMenu.dismiss();if(!"artwork".equals(state)&&artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}stage=state;persistDraft();root=vertical();root.setBackgroundColor(BG);FrameLayout container=new FrameLayout(this);if(coverWeb!=null){if(coverWeb.getParent() instanceof ViewGroup)((ViewGroup)coverWeb.getParent()).removeView(coverWeb);container.addView(coverWeb,new FrameLayout.LayoutParams(-1,-1));}container.addView(root,new FrameLayout.LayoutParams(-1,-1));setContentView(container);
+  container.setOnApplyWindowInsetsListener((v,insets)->{if(Build.VERSION.SDK_INT>=35){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());root.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,ime.bottom));}return insets;});container.requestApplyInsets();if(!"showtimes".equals(state)){showView=null;timeContent=null;}if(!"receipt".equals(state))receiptView=null;if(!"home".equals(state))homeListView=null;}
  private ScrollView scroller(LinearLayout content){ScrollView s=new ScrollView(this);s.setClipToPadding(false);s.setVerticalScrollBarEnabled(false);s.setFillViewport(false);s.addView(content,new ScrollView.LayoutParams(-1,-2));return s;}
  private void titleBar(String title,Runnable back){LinearLayout row=horizontal();pad(row,12,8,16,8);if(back!=null)row.addView(iconButton("‹","Back",back),new LinearLayout.LayoutParams(dp(44),dp(48)));row.addView(text(title,28,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));add(root,row);}
  private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
- private void openLink(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){toast("No browser available");}}
+ private void openLink(String url){if(!NetworkSafety.syntax(url)){toast("Unsupported or missing link");return;}try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){toast("No browser available");}}
  private String[] splitGenres(String value){return GenreChoices.split(value);}
  private boolean visible(Movie m){return GenreChoices.matches(m.genre,activeGenre);}
  private View ticketIcon(int color){return new View(this){Paint p=new Paint(3);@Override protected void onDraw(Canvas canvas){super.onDraw(canvas);canvas.save();canvas.scale(getWidth()/40f,getHeight()/32f);p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);p.setStrokeJoin(Paint.Join.ROUND);Path path=new Path();path.moveTo(5,5);path.lineTo(35,5);path.lineTo(35,12);path.quadTo(26,16,35,20);path.lineTo(35,27);path.lineTo(5,27);path.lineTo(5,20);path.quadTo(14,16,5,12);path.close();canvas.drawPath(path,p);p.setStrokeWidth(1.5f);for(int y=9;y<27;y+=6)canvas.drawLine(25,y,25,y+3,p);canvas.restore();}};}
  private void home(){
-  draft=null;receiptId="";returnReceiptId="";receiptScroll=0;homeListView=null;start("home");for(Movie m:movies)requestArtwork(m,false);LinearLayout header=horizontal();pad(header,22,14,18,8);header.addView(text("Movies",34,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));add(root,header);
+  rememberHome();if(!activeGenre.equals(homeGenre)){homePosition=0;homeOffset=0;homeGenre=activeGenre;}cancelAbandonedDraft();draft=null;receiptId="";returnReceiptId="";receiptScroll=0;homeListView=null;clearDraft();start("home");LinearLayout header=horizontal();pad(header,22,14,18,8);header.addView(text("Movies",34,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));header.addView(iconButton("⋯","Backup and restore",()->backupMenu()));add(root,header);
   LinearLayout sub=horizontal();pad(sub,22,0,22,14);sub.addView(text(activeGenre.equals(ALL)?"All movies":activeGenre,14,MUTED,false),new LinearLayout.LayoutParams(0,-2,1));sub.addView(text(movies.size()+" saved",13,MUTED,false));add(root,sub);
   FrameLayout frame=new FrameLayout(this);root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));ArrayList<Movie> filtered=new ArrayList<>();for(Movie m:movies)if(visible(m))filtered.add(m);
   if(movies.isEmpty()){
@@ -115,49 +165,66 @@ public class MainActivity extends Activity {
   }else if(filtered.isEmpty()){
    LinearLayout empty=vertical();empty.setGravity(Gravity.CENTER);pad(empty,22,12,22,85);frame.addView(empty,new FrameLayout.LayoutParams(-1,-1));TextView t=text("No movies in this genre",22,WHITE,true);t.setGravity(Gravity.CENTER);add(empty,t);space(empty,12);add(empty,button("Show all movies",false,()->{activeGenre=ALL;persist();home();}));
   }else{
-   LinearLayout list=vertical();pad(list,16,4,16,85);
-   for(Movie m:filtered){add(list,movieTicketRow(m));space(list,16);}
-   homeListView=scroller(list);frame.addView(homeListView,new FrameLayout.LayoutParams(-1,-1));
+   ListView list=new ListView(this);pad(list,16,4,16,85);list.setClipToPadding(false);list.setDivider(null);list.setDividerHeight(0);list.setCacheColorHint(Color.TRANSPARENT);list.setSelector(new ColorDrawable(Color.TRANSPARENT));
+   list.setAdapter(new BaseAdapter(){
+    public int getCount(){return filtered.size();}
+    public Movie getItem(int position){return filtered.get(position);}
+    public long getItemId(int position){return position;}
+    public View getView(int position,View convert,ViewGroup parent){
+     MovieRow row=convert instanceof MovieRow?(MovieRow)convert:new MovieRow();
+     Movie movie=getItem(position);row.bind(movie);if(!hasImage(movie.poster))requestPoster(movie,false,false);return row;
+    }
+   });
+   homeListView=list;frame.addView(list,new FrameLayout.LayoutParams(-1,-1));list.setSelectionFromTop(Math.min(homePosition,filtered.size()-1),homeOffset);
   }
   LinearLayout genre=horizontal();genre.setGravity(Gravity.CENTER);genre.setBackground(shape(ACCENT,22,0));genre.setElevation(dp(7));pad(genre,17,5,17,5);genre.addView(text("≡  Genre",16,BG,true));FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(-2,dp(54),Gravity.BOTTOM|Gravity.END);gp.setMargins(0,0,dp(20),dp(16));frame.addView(genre,gp);genre.setContentDescription("Genre filter");genre.setOnClickListener(v->genreDialog());
   LinearLayout nav=horizontal();nav.setGravity(Gravity.CENTER);nav.setBackgroundColor(PANEL);LinearLayout inner=horizontal();inner.setGravity(Gravity.CENTER);inner.addView(ticketIcon(ACCENT),new LinearLayout.LayoutParams(dp(38),dp(30)));TextView navLabel=text("Movies",15,ACCENT,true);pad(navLabel,9,0,0,0);inner.addView(navLabel);nav.addView(inner,new LinearLayout.LayoutParams(-1,dp(60)));nav.setOnClickListener(v->{activeGenre=ALL;persist();home();});add(root,nav);
  }
  /** A movie-specific, cinema-ticket-inspired stub. All fields are
   * calculated from the saved screening instead of baked into a picture. */
- private View movieTicketRow(Movie m){
+ private final class MovieRow extends LinearLayout {
+  final FrameLayout poster;final LinearLayout stub;final TextView title,when,loc,ticketCount;String boundArt="";
+  MovieRow(){
+  super(MainActivity.this);setOrientation(HORIZONTAL);setGravity(Gravity.CENTER_VERTICAL);pad(this,0,0,0,16);setLayoutParams(new AbsListView.LayoutParams(-1,-2));
   int paper=0xfff6ecda,ink=0xff221e23,wine=0xffa82843,secondary=0xff66534f;
-  LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);
+  LinearLayout row=this;
   int screenDp=Math.round(getResources().getDisplayMetrics().widthPixels/getResources().getDisplayMetrics().density);
   int posterWidth=Math.max(82,Math.min(112,(screenDp-42)/3));
-  FrameLayout poster=art(m.poster,m.title);poster.setBackground(shape(PANEL2,8,0));poster.setClipToOutline(true);
+  poster=new FrameLayout(MainActivity.this);poster.setBackground(shape(PANEL2,8,0));poster.setClipToOutline(true);
   LinearLayout.LayoutParams posterLp=new LinearLayout.LayoutParams(dp(posterWidth),dp(Math.round(posterWidth*1.5f)));posterLp.setMargins(0,0,dp(12),0);row.addView(poster,posterLp);
-  LinearLayout stub=vertical();stub.setBackground(shape(paper,10,0));stub.setMinimumHeight(dp(Math.round(posterWidth*1.5f)));stub.setClipChildren(false);
+  stub=vertical();stub.setBackground(shape(paper,10,0));stub.setMinimumHeight(dp(Math.round(posterWidth*1.5f)));stub.setClipChildren(false);
   LinearLayout body=vertical();pad(body,14,10,14,6);
   LinearLayout brand=horizontal();brand.setGravity(Gravity.CENTER_VERTICAL);
   brand.addView(ticketIcon(wine),new LinearLayout.LayoutParams(dp(21),dp(17)));
   TextView logo=text("MARQUEE CINEMA",11,wine,true);logo.setLetterSpacing(.06f);logo.setIncludeFontPadding(false);pad(logo,5,0,0,0);brand.addView(logo,new LinearLayout.LayoutParams(0,-2,1));add(body,brand);space(body,5);
-  TextView title=text(m.title.isEmpty()?"Movie":m.title,18,ink,true);title.setMaxLines(3);title.setEllipsize(TextUtils.TruncateAt.END);title.setIncludeFontPadding(false);add(body,title);space(body,6);
-  String date="";try{if(!m.date.isEmpty())date=LocalDate.parse(m.date).format(DateTimeFormatter.ofPattern("EEE, MMM d",Locale.US));}catch(Exception ignored){}
-  String time=m.minute>=0?Schedule.time(m.minute):"";
-  String screening=date+(date.isEmpty()||time.isEmpty()?"":"  ·  ")+time;
-  if(!screening.isEmpty()){TextView when=text(screening,13,ink,true);when.setIncludeFontPadding(false);add(body,when);space(body,4);}
-  {TextView loc=text(LocationChoices.label(m.location),12,secondary,false);loc.setMaxLines(2);loc.setEllipsize(TextUtils.TruncateAt.END);loc.setIncludeFontPadding(false);add(body,loc);}
+  title=text("",18,ink,true);title.setMaxLines(3);title.setEllipsize(TextUtils.TruncateAt.END);title.setIncludeFontPadding(false);add(body,title);space(body,6);
+  when=text("",13,ink,true);when.setIncludeFontPadding(false);add(body,when);space(body,4);
+  loc=text("",12,secondary,false);loc.setMaxLines(2);loc.setEllipsize(TextUtils.TruncateAt.END);loc.setIncludeFontPadding(false);add(body,loc);
   stub.addView(body,new LinearLayout.LayoutParams(-1,-2,1));
   // The semicircular notches and perforation are actual artwork drawn at
   // the measured width of the ticket, so no clip/scale distortion occurs.
-  View perforation=new View(this){final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+  View perforation=new View(MainActivity.this){final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
    @Override protected void onDraw(Canvas c){float y=getHeight()/2f,w=getWidth();p.setStyle(Paint.Style.STROKE);p.setColor(0xffb7a58f);p.setStrokeWidth(dp(1));p.setPathEffect(new DashPathEffect(new float[]{dp(4),dp(4)},0));c.drawLine(dp(12),y,w-dp(12),y,p);p.setPathEffect(null);p.setStyle(Paint.Style.FILL);p.setColor(BG);c.drawCircle(0,y,dp(6),p);c.drawCircle(w,y,dp(6),p);}
   };stub.addView(perforation,new LinearLayout.LayoutParams(-1,dp(12)));
   LinearLayout footer=horizontal();pad(footer,14,2,14,10);
-  TextView ticketCount=text(m.count()+" "+(m.count()==1?"TICKET":"TICKETS"),12,secondary,true);ticketCount.setLetterSpacing(.04f);ticketCount.setIncludeFontPadding(false);footer.addView(ticketCount,new LinearLayout.LayoutParams(0,-2,1));
+  ticketCount=text("",12,secondary,true);ticketCount.setLetterSpacing(.04f);ticketCount.setIncludeFontPadding(false);footer.addView(ticketCount,new LinearLayout.LayoutParams(0,-2,1));
   TextView amount=text("FREE",16,wine,true);amount.setIncludeFontPadding(false);footer.addView(amount);add(stub,footer);
   row.addView(stub,new LinearLayout.LayoutParams(0,-2,1));
-  wireMovieHold(row,m);wireMovieHold(poster,m);wireMovieHold(stub,m);
-  return row;
  }
- private FrameLayout art(String file,String title){FrameLayout f=new FrameLayout(this);f.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff354b4d,0xff171d25,0xff101216}));if(file!=null&&!file.isEmpty()&&new File(file).isFile()){
-  ImageView iv=new ImageView(this);Bitmap b=BitmapFactory.decodeFile(file);if(b!=null){iv.setImageBitmap(b);iv.setScaleType(ImageView.ScaleType.CENTER_CROP);f.addView(iv,new FrameLayout.LayoutParams(-1,-1));return f;}}
-  LinearLayout placeholder=vertical();placeholder.setGravity(Gravity.CENTER);pad(placeholder,12,12,12,12);placeholder.addView(ticketIcon(MUTED),new LinearLayout.LayoutParams(dp(48),dp(36)));space(placeholder,12);TextView t=text(title.isEmpty()?"Movie":title,18,WHITE,true);t.setGravity(Gravity.CENTER);t.setMaxLines(4);add(placeholder,t);f.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));return f;
+ void bind(Movie m){
+  title.setText(m.title.isEmpty()?"Movie":m.title);String date;try{date=LocalDate.parse(m.date).format(DateTimeFormatter.ofPattern("EEE, MMM d, uuuu",Locale.US));}catch(Exception ignored){date="Not set";}String time=ReceiptFormat.time(m.minute);
+  when.setText(date+"  ·  "+time);loc.setText(LocationChoices.label(m.location));ticketCount.setText(m.count()+" "+(m.count()==1?"TICKET":"TICKETS"));
+  String artKey=m.poster+"|"+m.title;if(!artKey.equals(boundArt)){boundArt=artKey;bindArt(poster,m.poster,m.title,ImageView.ScaleType.CENTER_CROP);}
+  wireMovieHold(this,m);wireMovieHold(stub,m);wireMovieHold(poster,m);
+  poster.setContentDescription("Expand "+m.title+" poster");poster.setOnClickListener(v->{if(hasImage(m.poster))PosterViewer.show(MainActivity.this,poster,m,imageLoader);else toast("No poster available");});
+  stub.setContentDescription("Open "+m.title+" receipt");
+ }
+ }
+ private FrameLayout art(String file,String title){FrameLayout frame=new FrameLayout(this);bindArt(frame,file,title,ImageView.ScaleType.CENTER_CROP);return frame;}
+ private void bindArt(FrameLayout f,String file,String title,ImageView.ScaleType scale){
+  f.removeAllViews();GradientDrawable artBackground=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff354b4d,0xff171d25,0xff101216});artBackground.setCornerRadius(dp(8));f.setBackground(artBackground);
+  LinearLayout placeholder=vertical();placeholder.setGravity(Gravity.CENTER);pad(placeholder,12,12,12,12);placeholder.addView(ticketIcon(MUTED),new LinearLayout.LayoutParams(dp(48),dp(36)));space(placeholder,12);TextView t=text(title.isEmpty()?"Movie":title,18,WHITE,true);t.setGravity(Gravity.CENTER);t.setMaxLines(4);add(placeholder,t);f.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));
+  if(file!=null&&!file.isEmpty()){ImageView iv=new ImageView(this);iv.setScaleType(scale);f.addView(iv,new FrameLayout.LayoutParams(-1,-1));iv.post(()->{if(iv.getParent()==f)imageLoader.load(iv,file,Math.max(dp(80),iv.getWidth()),Math.max(dp(80),iv.getHeight()));});}
  }
  /** A full-height, keyboard-resizable genre sheet keeps search and Add
   * genre visible while the alphabetized list scrolls independently. */
@@ -277,7 +344,7 @@ public class MainActivity extends Activity {
   receiptScroll=0;renderReceipt(saved);if(foreground){clockHandler.removeCallbacks(metadataRetryTick);clockHandler.post(metadataRetryTick);}
  }
  private void renderReceipt(Movie m){
-  draft=null;receiptId=m.id;metadataFollowId=m.id;returnReceiptId="";start("receipt");requestMetadata(m,false);
+  cancelAbandonedDraft();draft=null;clearDraft();receiptId=m.id;metadataFollowId=m.id;returnReceiptId="";start("receipt");requestMetadata(m,false);
   LinearLayout bar=horizontal();pad(bar,12,8,14,8);
   bar.addView(iconButton("‹","Back to Movies",()->home()),new LinearLayout.LayoutParams(dp(44),dp(48)));
   bar.addView(text("Receipt",27,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
@@ -308,7 +375,7 @@ public class MainActivity extends Activity {
   LinearLayout film=horizontal();film.setGravity(Gravity.CENTER_VERTICAL);
   FrameLayout poster=art(m.poster,m.title);poster.setBackground(shape(PANEL2,7,0));poster.setClipToOutline(true);
   // Preserve the complete artwork, including lettering near its edges.
-  if(poster.getChildCount()>0&&poster.getChildAt(0) instanceof ImageView)((ImageView)poster.getChildAt(0)).setScaleType(ImageView.ScaleType.FIT_CENTER);
+  if(poster.getChildCount()>0&&poster.getChildAt(poster.getChildCount()-1) instanceof ImageView)((ImageView)poster.getChildAt(poster.getChildCount()-1)).setScaleType(ImageView.ScaleType.FIT_CENTER);
   int posterW=ReceiptFormat.posterWidth(width-dp(38),dp(12),dp(160));
   film.addView(poster,new LinearLayout.LayoutParams(posterW,Math.round(posterW*1.5f)));
   LinearLayout screening=vertical();screening.setGravity(Gravity.CENTER_VERTICAL);pad(screening,12,0,0,0);
@@ -373,11 +440,11 @@ public class MainActivity extends Activity {
   receiptScroll=receiptView==null?receiptScroll:receiptView.getScrollY();renderReceipt(current);
  }
  private void backFromShowtimes(){
-  Movie previous=savedById(returnReceiptId);if(previous!=null){openReceipt(previous);return;}home();
+  new AlertDialog.Builder(this).setTitle("Leave showtimes?").setMessage("Discard the unfinished screening?").setNegativeButton("Keep editing",null).setPositiveButton("Discard",(d,w)->{Movie previous=savedById(returnReceiptId);if(previous!=null)openReceipt(previous);else home();}).show();
  }
  private Movie savedById(String id){for(Movie m:movies)if(m.id.equals(id))return m;return null;}
  private String screeningLabel(Movie m){
-  try{return LocalDate.parse(m.date).format(DateTimeFormatter.ofPattern("EEE, MMM d",Locale.US))+" · "+Schedule.time(m.minute)+(m.location.isEmpty()?"":" · "+m.location);}catch(Exception ex){return m.location;}
+  try{return LocalDate.parse(m.date).format(DateTimeFormatter.ofPattern("EEE, MMM d, uuuu",Locale.US))+" · "+Schedule.time(m.minute)+(m.location.isEmpty()?"":" · "+m.location);}catch(Exception ex){return m.location;}
  }
  private Dialog sheet(LinearLayout content){return sheet(content,null);}
  private Dialog sheet(LinearLayout content,View footer){
@@ -431,10 +498,7 @@ public class MainActivity extends Activity {
  }
  private void menuItem(LinearLayout box,String icon,String label,String sub,int color,Runnable action){add(box,menuRow(icon,label,sub,color,action));space(box,6);}
  private String reminderSummary(Movie m){
-  if(!m.reminderEnabled)return "Off";
-  long next=MovieReminders.next(m,System.currentTimeMillis());
-  if(next<0)return "Showtime has passed";
-  return MovieReminders.soundName(this,m.reminderSound)+" · "+(m.reminderLoop?"Repeat sound":"Play once");
+  return MovieReminders.summary(this,m)+" · "+MovieReminders.soundName(this,m.reminderSound);
  }
  private void savedMenu(Movie movie){
   LinearLayout box=vertical();movieSheetHeader(box,movie,"");
@@ -456,7 +520,7 @@ public class MainActivity extends Activity {
   LinearLayout box=vertical();movieSheetHeader(box,m,"Showtime reminder");
   final Dialog[] d={null};
   long upcoming=MovieReminders.next(m,System.currentTimeMillis());
-  String next=upcoming>0?"Next: "+Instant.ofEpochMilli(upcoming).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a",Locale.US)):(m.reminderEnabled?"No upcoming reminder":"Reminder off");
+  String next=MovieReminders.summary(this,m)+(upcoming>0?" · ":"")+(upcoming>0?"Next: "+Instant.ofEpochMilli(upcoming).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a",Locale.US)):"");
   TextView nextLabel=text(next,14,m.reminderEnabled&&upcoming>0?ACCENT:MUTED,true);pad(nextLabel,4,3,4,12);add(box,nextLabel);
   Switch enabled=switchRow(box,"Showtime alarm","Notify at the saved date and time",m.reminderEnabled);
   enabled.setOnCheckedChangeListener((v,on)->{m.reminderEnabled=on;reminderChanged(m);d[0].dismiss();reminderMenu(m);if(on)maybePromptReminderAccess();});
@@ -502,22 +566,26 @@ public class MainActivity extends Activity {
    new AlertDialog.Builder(this).setTitle("Enable precise showtime alarms").setMessage("Allow Alarms & reminders so your movie notification can arrive at the selected time. Without this permission, reminders may arrive late.").setNegativeButton("Later",null).setPositiveButton("Enable",(d,b)->openExactSettings()).show();
   }
  }
- @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==ALLOW_NOTIFICATIONS){notificationPromptActive=false;if(MovieReminders.notificationsAllowed(this))maybePromptReminderAccess();else toast("Showtime alarms need notification permission");}}
- private void openSaved(Movie movie){returnReceiptId="receipt".equals(stage)?movie.id:"";draft=new Movie(movie.json());day=LocalDate.now();try{LocalDate old=LocalDate.parse(draft.date);if(!old.isBefore(day)&&old.getYear()==day.getYear())day=old;}catch(Exception ignored){}location=draft.location;selectedMinute=draft.minute;showPm=Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now());counts=draft.tickets.clone();showScroll=0;requestArtwork(draft,false);showtimes();}
- private void handleIntent(Intent intent){if(intent==null)return;if(MovieReminders.OPEN.equals(intent.getAction())){Movie m=savedById(intent.getStringExtra("id"));intent.setAction(null);if(m!=null){MovieReminders.dismiss(this,m.id);openReceipt(m);}return;}if(!Intent.ACTION_SEND.equals(intent.getAction()))return;String raw=intent.getStringExtra(Intent.EXTRA_TEXT);String subject=intent.getStringExtra(Intent.EXTRA_SUBJECT);if(raw==null)raw=subject;else if(subject!=null&&!subject.isEmpty()&&!raw.contains(subject)&&Importer.queryTitle(Importer.findUrl(raw),raw).isEmpty())raw=subject+"\n"+raw;if(raw==null||raw.trim().isEmpty()){toast("No movie link was shared");return;}importMovie(raw);intent.setAction(null);setIntent(intent);}
- private void initDraft(Movie m){returnReceiptId="";draft=m;day=LocalDate.now();location=LocationChoices.first(locations);counts=new int[]{0,0,0};selectedMinute=-1;showPm=Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now());showScroll=0;requestArtwork(draft,false);showtimes();if(foreground){clockHandler.removeCallbacks(metadataRetryTick);clockHandler.post(metadataRetryTick);}}
+ @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==ALLOW_NOTIFICATIONS){notificationPromptActive=false;MovieReminders.rebuild(this,false);if(MovieReminders.notificationsAllowed(this))maybePromptReminderAccess();else toast("Showtime alarms need notification permission");}}
+ private void openSaved(Movie movie){returnReceiptId="receipt".equals(stage)?movie.id:"";draft=new Movie(movie.json());day=LocalDate.now();try{LocalDate old=LocalDate.parse(draft.date);if(!old.isBefore(day))day=old;}catch(Exception ignored){}location=draft.location;selectedMinute=draft.minute;showPm=Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now());counts=draft.tickets.clone();showScroll=0;requestArtwork(draft,false);showtimes();}
+ private void handleIntent(Intent intent){if(intent==null)return;if(MovieReminders.OPEN.equals(intent.getAction())){Movie m=savedById(intent.getStringExtra("id"));intent.setAction(null);if(m!=null){MovieReminders.dismiss(this,m.id);if(draft!=null){new AlertDialog.Builder(this).setTitle("Unfinished screening").setMessage("Discard the unfinished screening to open the reminder?").setNegativeButton("Keep editing",null).setPositiveButton("Open receipt",(d,w)->openReceipt(m)).show();}else openReceipt(m);}return;}if(!Intent.ACTION_SEND.equals(intent.getAction()))return;String raw=intent.getStringExtra(Intent.EXTRA_TEXT);String subject=intent.getStringExtra(Intent.EXTRA_SUBJECT);if(raw==null)raw=subject;else if(subject!=null&&!subject.isEmpty()&&!raw.contains(subject)&&Importer.queryTitle(Importer.findUrl(raw),raw).isEmpty())raw=subject+"\n"+raw;if(raw==null||raw.trim().isEmpty()){toast("No movie link was shared");return;}final String shared=raw.length()>16384?raw.substring(0,16384):raw;intent.setAction(null);setIntent(intent);if(draft!=null||"import".equals(stage)){new AlertDialog.Builder(this).setTitle("Unfinished screening").setMessage("Replace the current unfinished import?").setNegativeButton("Keep current",null).setPositiveButton("Start new import",(d,w)->importMovie(shared)).show();}else importMovie(shared);}
+ private void initDraft(Movie m){prefs.edit().remove("pendingImport").apply();returnReceiptId="";draft=m;
+  for(Movie saved:movies)if(ScreeningIdentity.same(m.title,m.release,m.link,m.imdbUrl,saved.title,saved.release,saved.link,saved.imdbUrl)&&(!ScreeningIdentity.year(m.release).isEmpty()||!ScreeningIdentity.mediaId(m.imdbUrl).isEmpty()||!ScreeningIdentity.mediaId(m.link).isEmpty())){
+   Importer.fillDetails(m,Importer.detailsOf(saved));if(m.poster.isEmpty()&&hasImage(saved.poster)){m.poster=saved.poster;m.posterOrigin=saved.posterOrigin;m.posterPolicy=saved.posterPolicy;}if(m.cover.isEmpty()&&hasImage(saved.cover)){m.cover=saved.cover;m.coverOrigin=saved.coverOrigin;m.coverPolicy=saved.coverPolicy;}if(m.imdbUrl.isEmpty())m.imdbUrl=saved.imdbUrl;break;
+  }
+  day=LocalDate.now();location=LocationChoices.first(locations);counts=new int[]{0,0,0};selectedMinute=-1;showPm=Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now());showScroll=0;requestArtwork(draft,false);showtimes();if(foreground){clockHandler.removeCallbacks(metadataRetryTick);clockHandler.post(metadataRetryTick);}}
  private void importMovie(String raw){
-  int token=++importToken;draft=null;returnReceiptId="";start("import");titleBar("Import movie",()->{importToken++;home();});
+  if(importJob!=null)importJob.cancel(true);cancelAbandonedDraft();clearDraft();int token=++importToken;draft=null;returnReceiptId="";prefs.edit().putString("pendingImport",raw).apply();start("import");titleBar("Import movie",()->{importToken++;if(importJob!=null)importJob.cancel(true);home();});
   LinearLayout middle=vertical();middle.setGravity(Gravity.CENTER);pad(middle,24,24,24,24);root.addView(middle,new LinearLayout.LayoutParams(-1,0,1));ProgressBar pb=new ProgressBar(this);pb.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));middle.addView(pb,new LinearLayout.LayoutParams(dp(44),dp(44)));space(middle,24);
   String guess=Importer.queryTitle(Importer.findUrl(raw),raw);TextView t=text(guess.isEmpty()?"Finding movie information…":guess,25,WHITE,true);t.setGravity(Gravity.CENTER);add(middle,t);space(middle,8);TextView detail=text("Finding movie information, poster and a cover photo.",15,MUTED,false);detail.setGravity(Gravity.CENTER);add(middle,detail);space(middle,22);
-  add(middle,button("Enter movie information manually",false,()->{importToken++;Movie manual=new Movie();manual.id=UUID.randomUUID().toString();manual.title=guess;manual.link=Importer.findUrl(raw);initDraft(manual);editMovie();}));
-  pool.submit(()->{Movie m;try{m=new Importer(this).run(raw);}catch(Throwable e){m=new Movie();m.id=UUID.randomUUID().toString();m.link=Importer.findUrl(raw);m.title=guess;}Movie result=m;runOnUiThread(()->{if(token!=importToken||isFinishing()||isDestroyed())return;initDraft(result);if(draft.title.isEmpty())editMovie();});});
+  add(middle,button("Enter movie information manually",false,()->{importToken++;if(importJob!=null)importJob.cancel(true);Movie manual=new Movie();manual.id=UUID.randomUUID().toString();manual.title=guess;manual.link=Importer.findUrl(raw);if(!NetworkSafety.syntax(manual.link))manual.link="";initDraft(manual);editMovie();}));
+  importJob=pool.submit(()->{Movie m;try{m=new Importer(this).run(raw);}catch(Throwable e){m=new Movie();m.id=UUID.randomUUID().toString();m.link=Importer.findUrl(raw);m.title=guess;}Movie result=m;runOnUiThread(()->{if(token!=importToken||isFinishing()||isDestroyed())return;initDraft(result);if(draft.title.isEmpty())editMovie();});});
  }
- private String dayLabel(LocalDate d){return (d.equals(LocalDate.now())?"Today, ":d.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT,Locale.US)+", ")+d.format(DateTimeFormatter.ofPattern("MMM d",Locale.US));}
+ private String dayLabel(LocalDate d){return (d.equals(LocalDate.now())?"Today, ":d.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT,Locale.US)+", ")+d.format(DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US));}
  private void changeDate(){
-  LocalDate today=LocalDate.now();if(day.isBefore(today)||day.getYear()!=today.getYear())day=today;
+  LocalDate today=LocalDate.now();if(day.isBefore(today))day=today;
   DatePickerDialog picker=new DatePickerDialog(this,(view,y,m,d)->{day=LocalDate.of(y,m+1,d);showPm=Schedule.availablePeriod(day,showPm,LocalDateTime.now());refreshTimes(true);},day.getYear(),day.getMonthValue()-1,day.getDayOfMonth());
-  picker.getDatePicker().setMinDate(today.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli());picker.getDatePicker().setMaxDate(LocalDate.of(today.getYear(),12,31).atTime(23,59).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());picker.show();
+  picker.getDatePicker().setMinDate(today.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli());picker.getDatePicker().setMaxDate(today.plusDays(730).atTime(23,59).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());picker.show();
  }
  /** Room chooser follows the same rounded bottom-sheet styling as the
   * movie options. The add-room action stays visible below the scrolling
@@ -569,15 +637,14 @@ public class MainActivity extends Activity {
   addUnique(locations,value);
   Movie saved=savedById(movieId);
   if(editingDraft){location=value;draft.location=value;}
-  if(saved!=null)saved.location=value;
+  if(saved!=null&&!editingDraft)saved.location=value;
   persist();refreshLocationViews();
  }
  private void refreshLocationViews(){
   if("showtimes".equals(stage)){refreshTimes(true);}
   else if("receipt".equals(stage)){refreshReceipt(receiptId);}
   else if("home".equals(stage)){
-   int y=homeListView==null?0:homeListView.getScrollY();home();
-   ScrollView view=homeListView;if(view!=null)view.post(()->view.scrollTo(0,y));
+   home();
   }
  }
  private void confirmDeleteLocation(String room,String movieId,boolean editingDraft,Dialog chooser){
@@ -622,7 +689,7 @@ public class MainActivity extends Activity {
   LinearLayout bar=horizontal();pad(bar,10,4,14,4);bar.addView(iconButton("‹","Back",()->backFromShowtimes()),new LinearLayout.LayoutParams(dp(48),dp(48)));bar.addView(text("Movie showtimes",19,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));TextView edit=text("Edit",15,ACCENT,true);pad(edit,12,12,12,12);edit.setOnClickListener(v->editMovie());bar.addView(edit);add(root,bar);
   LinearLayout content=vertical();showView=scroller(content);root.addView(showView,new LinearLayout.LayoutParams(-1,0,1));
   FrameLayout hero=new FrameLayout(this);hero.setBackground(shape(PANEL,0,0));
-  if(hasUsableCover(draft)){ImageView iv=new ImageView(this);Bitmap b=BitmapFactory.decodeFile(draft.cover);if(b!=null){iv.setImageBitmap(b);iv.setScaleType(ImageView.ScaleType.CENTER_CROP);hero.addView(iv,new FrameLayout.LayoutParams(-1,-1));}else draft.cover="";}
+  if(hasUsableCover(draft)){ImageView iv=new ImageView(this);String file=draft.cover;iv.setScaleType(ImageView.ScaleType.CENTER_CROP);hero.addView(iv,new FrameLayout.LayoutParams(-1,-1));iv.post(()->imageLoader.load(iv,file,Math.max(dp(300),iv.getWidth()),dp(206)));}
   if(!hasUsableCover(draft)){
    LinearLayout blank=vertical();blank.setGravity(Gravity.CENTER);pad(blank,24,20,24,20);blank.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff28373b,0xff191d24}));
    TextView unavailable=text(artworkPending(draft,"cover")?"Finding cover image…":"Cover image unavailable",16,MUTED,false);unavailable.setGravity(Gravity.CENTER);add(blank,unavailable);space(blank,14);
@@ -670,7 +737,8 @@ public class MainActivity extends Activity {
    tab.setOnClickListener(v->{if(showPm!=pm){showPm=pm;refreshTimes(true);}});
    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(44),1);lp.setMargins(dp(index==0?0:2),0,dp(index==0?2:0),0);periods.addView(tab,lp);
   }
-  add(timeContent,periods);space(timeContent,14);
+  TextView custom=button("Custom",false,()->customTime());periods.addView(custom,new LinearLayout.LayoutParams(0,dp(44),1));
+  add(timeContent,periods);if(selectedMinute>=0&&Schedule.available(day,selectedMinute,now)){space(timeContent,8);add(timeContent,button("Selected · "+Schedule.time(selectedMinute),false,()->chooseTime(selectedMinute)));}space(timeContent,14);
   List<int[]> hours=Schedule.hourRows(day,showPm,now);
   if(hours.isEmpty()){
    boolean any=!Schedule.period(day,!showPm,now).isEmpty();
@@ -683,10 +751,47 @@ public class MainActivity extends Activity {
     LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.setMargins(dp(j==0?0:5),dp(1),dp(j==1?0:5),dp(7));
     final int minute=slots[j];if(minute<0){row.addView(new View(this),p);continue;}
     TextView t=text(Schedule.time(minute),14,WHITE,true);t.setGravity(Gravity.CENTER);t.setSingleLine(true);t.setMinHeight(0);t.setPadding(dp(3),0,dp(3),0);t.setBackground(shape(PANEL,27,LINE));t.setClickable(true);t.setFocusable(false);t.setContentDescription("Showtime "+Schedule.time(minute));
-    t.setOnClickListener(v->{if(!Schedule.available(day,minute,LocalDateTime.now())){toast("That showtime has passed");refreshTimes(true);return;}if(draft.title.trim().isEmpty()){toast("Enter the movie title first");editMovie();return;}if(location.isEmpty()){toast("Choose a location first");selectLocation();return;}selectedMinute=minute;rememberScroll();tickets();});row.addView(t,p);
+    t.setOnClickListener(v->chooseTime(minute));row.addView(t,p);
    }add(timeContent,row);
   }
-  if(keepPosition){existing.post(()->{if(showView==existing){existing.scrollTo(0,oldY);showScroll=existing.getScrollY();}});}
+  persistDraft();if(keepPosition){existing.post(()->{if(showView==existing){existing.scrollTo(0,oldY);showScroll=existing.getScrollY();}});}
+ }
+ private void chooseTime(int minute){
+  if(!Schedule.available(day,minute,ZonedDateTime.now())){toast("Choose a future, valid local time");refreshTimes(true);return;}
+  if(draft.title.trim().isEmpty()){toast("Enter the movie title first");editMovie();return;}
+  if(location.isEmpty()){toast("Choose a location first");selectLocation();return;}
+  selectedMinute=minute;showPm=Schedule.isPm(minute);rememberScroll();tickets();
+ }
+ private void customTime(){
+  LocalTime current=LocalTime.now().plusMinutes(1);int initial=selectedMinute>=0?selectedMinute:current.getHour()*60+current.getMinute();
+  Dialog dialog=new Dialog(this);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+  LinearLayout box=vertical();pad(box,0,4,0,8);
+  TimePicker clock=new TimePicker(this,null,android.R.attr.timePickerStyle);clock.setIs24HourView(false);clock.setHour(initial/60);clock.setMinute(initial%60);add(box,clock);
+  LinearLayout manual=vertical();manual.setVisibility(View.GONE);
+  LinearLayout fields=horizontal();EditText hour=editField("Hour","",false),minute=editField("Minute","",false);hour.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);minute.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+  hour.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2)});minute.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2)});fields.addView(hour,new LinearLayout.LayoutParams(0,-2,1));fields.addView(text(":",24,WHITE,true));fields.addView(minute,new LinearLayout.LayoutParams(0,-2,1));add(manual,fields);
+  RadioGroup periods=new RadioGroup(this);periods.setOrientation(RadioGroup.HORIZONTAL);RadioButton am=new RadioButton(this),pm=new RadioButton(this);am.setId(View.generateViewId());pm.setId(View.generateViewId());am.setText("AM");pm.setText("PM");periods.addView(am);periods.addView(pm);add(manual,periods);add(box,manual);
+  final boolean[] keyboard={false};
+  java.util.function.IntSupplier manualValue=()->{try{int h=Integer.parseInt(hour.getText().toString()),m=Integer.parseInt(minute.getText().toString());if(h<1||h>12||m<0||m>59)return -1;return ((h%12)+(periods.getCheckedRadioButtonId()==pm.getId()?12:0))*60+m;}catch(Exception ex){return -1;}};
+  TextView toggle=button("Enter time with keyboard",false,null);toggle.setOnClickListener(v->{
+   if(!keyboard[0]){
+    int h=clock.getHour();hour.setText(Integer.toString(h%12==0?12:h%12));minute.setText(String.format(Locale.US,"%02d",clock.getMinute()));periods.check(h>=12?pm.getId():am.getId());clock.setVisibility(View.GONE);manual.setVisibility(View.VISIBLE);toggle.setText("Use clock");keyboard[0]=true;if(dialog.getWindow()!=null)dialog.getWindow().setLayout(Math.min(dp(420),getResources().getDisplayMetrics().widthPixels-dp(16)),dp(290));
+   }else{int time=manualValue.getAsInt();if(time<0){toast("Enter a valid hour and minute");return;}clock.setHour(time/60);clock.setMinute(time%60);manual.setVisibility(View.GONE);clock.setVisibility(View.VISIBLE);toggle.setText("Enter time with keyboard");keyboard[0]=false;if(dialog.getWindow()!=null)dialog.getWindow().setLayout(Math.min(dp(420),getResources().getDisplayMetrics().widthPixels-dp(16)),Math.min(dp(590),getResources().getDisplayMetrics().heightPixels-dp(30)));}
+  });add(box,toggle);
+  LinearLayout surface=vertical();surface.setBackground(shape(PANEL,22,LINE));pad(surface,16,12,16,14);
+  add(surface,text("Custom showtime",22,WHITE,true));space(surface,8);
+  ScrollView scroll=scroller(box);surface.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+  LinearLayout footer=horizontal();TextView cancel=button("Cancel",false,dialog::dismiss),confirm=button("Confirm",true,()->{
+   clock.clearFocus();int time=keyboard[0]?manualValue.getAsInt():clock.getHour()*60+clock.getMinute();
+   if(time<0||!Schedule.available(day,time,ZonedDateTime.now())){toast("Choose a future, valid local time");return;}
+   dialog.dismiss();chooseTime(time);
+  });
+  confirm.setContentDescription("Confirm");cancel.setContentDescription("Cancel");
+  LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,dp(48),1);left.setMargins(0,0,dp(6),0);footer.addView(cancel,left);LinearLayout.LayoutParams right=new LinearLayout.LayoutParams(0,dp(48),1);right.setMargins(dp(6),0,0,0);footer.addView(confirm,right);add(surface,footer);
+  periods.setOnCheckedChangeListener((group,id)->{if(keyboard[0]){((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(hour.getWindowToken(),0);hour.clearFocus();minute.clearFocus();}});
+  dialog.setContentView(surface);dialog.setCanceledOnTouchOutside(true);Window window=dialog.getWindow();if(window!=null){window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.7f);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);}
+  dialog.show();if(window!=null)window.setLayout(Math.min(dp(420),getResources().getDisplayMetrics().widthPixels-dp(16)),Math.min(dp(590),getResources().getDisplayMetrics().heightPixels-dp(30)));
+
  }
  private EditText editField(String label,String value,boolean multiline){EditText e=new EditText(this);e.setTextColor(WHITE);e.setHintTextColor(MUTED);e.setTextSize(16);e.setHint(label);e.setText(value);e.setSingleLine(!multiline);if(multiline){e.setMinLines(3);e.setGravity(Gravity.TOP);}return e;}
  private void editMovie(){
@@ -700,10 +805,22 @@ public class MainActivity extends Activity {
   add(box,button("Refresh movie cover",false,()->{commit.run();d.dismiss();requestCover(draft,true,true);toast("Looking for a movie cover…");showtimes();}));space(box,8);
   add(box,button("Find cover online",false,()->{commit.run();d.dismiss();openArtworkBrowser("cover");}));space(box,8);
   add(box,button("Choose poster from phone",false,()->{commit.run();d.dismiss();pickImage("poster");}));space(box,8);
-  add(box,button("Choose cover from phone",false,()->{commit.run();d.dismiss();pickImage("cover");}));d.setOnShowListener(v->d.getButton(-1).setOnClickListener(w->{if(MovieTitle.clean(ed[0].getText().toString(),draft.link).isEmpty()){ed[0].setError("Enter a movie name");return;}commit.run();d.dismiss();requestArtwork(draft,false);showtimes();}));d.show();
+  add(box,button("Choose cover from phone",false,()->{commit.run();d.dismiss();pickImage("cover");}));d.setOnShowListener(v->d.getButton(-1).setOnClickListener(w->{if(MovieTitle.clean(ed[0].getText().toString(),draft.link).isEmpty()){ed[0].setError("Enter a movie name");return;}commit.run();d.dismiss();if(!ScreeningIdentity.normalize(values[0]).equals(ScreeningIdentity.normalize(draft.title))||!ScreeningIdentity.year(values[5]).equals(ScreeningIdentity.year(draft.release))){
+    new AlertDialog.Builder(this).setTitle("Movie identity changed").setMessage("Refresh automatically retrieved movie details and artwork? Manually chosen artwork will be kept.").setNegativeButton("Keep existing",(a,b)->showtimes()).setPositiveButton("Refresh",(a,b)->{
+     if(draft==null)return;draft.link="";draft.imdbUrl="";if(values[1].equals(ed[1].getText().toString().trim()))draft.description="";if(values[2].equals(ed[2].getText().toString().trim()))draft.rating="";if(values[3].equals(ed[3].getText().toString().trim()))draft.duration="";if(values[4].equals(ed[4].getText().toString().trim()))draft.genre="";
+     if(!manualPoster(draft)){draft.poster="";draft.posterPolicy=0;draft.posterOrigin="";}if(!manualCover(draft)){draft.cover="";draft.coverPolicy=0;draft.coverOrigin="";}requestArtwork(draft,true);showtimes();
+    }).show();
+   }else{requestArtwork(draft,false);showtimes();}}));d.show();
  }
  private void pickImage(String kind){pendingImage=kind;try{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("image/*");startActivityForResult(i,PICK_IMAGE);}catch(Exception e){toast("No image picker available");showtimes();}}
- @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==PICK_ALARM){Movie m=savedById(pendingReminderId);pendingReminderId="";if(m!=null){if(result==RESULT_OK&&data!=null){Uri uri=data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);m.reminderSound=MovieReminders.selectedSound(uri);reminderChanged(m);}reminderMenu(m);}return;}if(request==PICK_IMAGE&&result==RESULT_OK&&data!=null&&draft!=null){try(InputStream input=getContentResolver().openInputStream(data.getData())){String f=new Importer(this).saveBitmap(Importer.readLimited(input,15*1024*1024),draft.id+"_"+pendingImage+"_selected_"+UUID.randomUUID(),pendingImage.equals("cover"));if(f.isEmpty())toast(pendingImage.equals("cover")?"Choose a landscape movie image":"Couldn't open that image");else applyArtwork(draft.id,draft.title,pendingImage,f,true);}catch(Exception ex){toast("Couldn't open that image");}showtimes();}}
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==EXPORT_BACKUP||request==IMPORT_BACKUP){if(result==RESULT_OK&&data!=null)backupResult(request,data.getData());return;}if(request==PICK_ALARM){Movie m=savedById(pendingReminderId);pendingReminderId="";if(m!=null){if(result==RESULT_OK&&data!=null){Uri uri=data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);m.reminderSound=MovieReminders.selectedSound(uri);reminderChanged(m);}reminderMenu(m);}return;}if(request==PICK_IMAGE&&result==RESULT_OK&&data!=null&&draft!=null){
+   Uri uri=data.getData();String id=draft.id,title=draft.title,kind=pendingImage;pool.submit(()->{
+    String path="";try(InputStream input=getContentResolver().openInputStream(uri)){path=new Importer(this).saveBitmap(Importer.readLimited(input,15*1024*1024),id+"_"+kind+"_selected_"+UUID.randomUUID(),kind.equals("cover"));}catch(Exception ignored){}
+    final String file=path;runOnUiThread(()->{if(isDestroyed()||draft==null||!draft.id.equals(id)||!draft.title.equals(title))return;if(file.isEmpty())toast("Couldn't open that image");else applyArtwork(id,title,kind,file,true);showtimes();});
+   });
+  }
+ }
+
  private boolean hasImage(String file){return file!=null&&!file.isEmpty()&&new File(file).isFile();}
  private String artworkKey(Movie movie,String kind){return movie.id+"|"+movie.title+"|"+PosterSearch.releaseYear(movie.title,movie.release)+"|"+kind;}
  private boolean artworkPending(Movie movie,String kind){return movie!=null&&activeArtwork.contains(artworkKey(movie,kind));}
@@ -715,11 +832,12 @@ public class MainActivity extends Activity {
   if(!existing.needsMore())return;
   String key=metadataKey(movie);if(!metadataRetry.begin(key,android.os.SystemClock.elapsedRealtime()))return;
   String id=movie.id,title=movie.title,release=movie.release,link=movie.link,imdb=movie.imdbUrl;
-  metadataPool.submit(()->{
+  lookupJobs.put(key,metadataPool.submit(()->{
    MovieDetails details;
    try{details=new Importer(this).findMetadata(title,release,link,imdb,existing);}catch(Exception ignored){details=new MovieDetails("","");}
    final MovieDetails result=details;
    runOnUiThread(()->{
+    lookupJobs.remove(key);
     if(isFinishing()||isDestroyed())return;
     Movie saved=savedById(id),updated=null;
     boolean savedChanged=false,progress=false,draftMatched=false;
@@ -739,14 +857,14 @@ public class MainActivity extends Activity {
     if("receipt".equals(stage))refreshReceipt(id);
     else if("home".equals(stage)&&savedChanged)home();
    });
-  });
+  }));
  }
  private boolean applyMetadata(Movie m,MovieDetails result){return Importer.fillDetails(m,result);}
  private void promptDescription(Movie movie,boolean saveAfter){
   if(movie==null)return;
   String key=movie.id+"|"+movie.title;boolean isDraft=movie==draft;
   LinearLayout box=vertical();pad(box,20,8,20,12);
-  add(box,text(metadataPending(movie)?"A description is required. Enter one now, or cancel to let the online search finish.":"A description is required. Enter the movie's synopsis below.",14,MUTED,false));
+  add(box,text(metadataPending(movie)?"Description is optional. Enter one now, or cancel to let the online search finish.":"Description is optional. Enter the movie's synopsis below.",14,MUTED,false));
   space(box,8);EditText entry=editField("Movie description",MovieDetails.hasDescription(movie.description)?movie.description:"",true);add(box,entry);
   AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Add movie description").setView(box).setNegativeButton("Cancel",null).setPositiveButton(saveAfter?"Save movie":"Save description",null).create();
   dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(w->{
@@ -783,21 +901,22 @@ public class MainActivity extends Activity {
   if(movie==null||movie.title.trim().isEmpty()||movie.id.isEmpty())return;
   if(!explicit&&hasUsableCover(movie)&&(!"google".equals(movie.coverOrigin)||movie.coverPolicy>=CoverSearch.POLICY))return;
   String key=artworkKey(movie,"cover"),attemptKey=key;
-  if(activeArtwork.contains(key)||(!retry&&!explicit&&attemptedArtwork.contains(attemptKey)))return;
+  if(activeArtwork.contains(key)||(!explicit&&activeArtwork.size()>=12)||(!retry&&!explicit&&attemptedArtwork.contains(attemptKey)))return;
   activeArtwork.add(key);attemptedArtwork.add(attemptKey);
   BrowserCoverJob job=new BrowserCoverJob(movie.id,movie.title,movie.release,movie.cover,key,explicit);
   String link=movie.link,imdb=movie.imdbUrl;
   // A cover has its own workers so slow poster downloads cannot delay it.
-  coverPool.submit(()->{
+  lookupJobs.put(job.key,coverPool.submit(()->{
    Importer.CoverResult found;try{found=new Importer(this).findCover(job.title,job.release,job.id,link,imdb);}catch(Exception e){found=new Importer.CoverResult("","");}
    final Importer.CoverResult result=found;
    runOnUiThread(()->{
+    lookupJobs.remove(job.key);
     if(isFinishing()||isDestroyed())return;
     if(!coverJobCurrent(job)){activeArtwork.remove(job.key);return;}
     if(!result.path.isEmpty())completeCover(job,result);
     else{coverQueue.add(job);startNextBrowserCover();}
    });
-  });
+  }));
  }
  private void completeCover(BrowserCoverJob job,Importer.CoverResult result){
   activeArtwork.remove(job.key);if(isFinishing()||isDestroyed())return;
@@ -805,7 +924,7 @@ public class MainActivity extends Activity {
   if(draft!=null&&draft.id.equals(job.id)&&draft.title.equals(job.title)&&PosterSearch.releaseYear(draft.title,draft.release).equals(PosterSearch.releaseYear(job.title,job.release)))updateCover(draft,result,job.explicit,job.initial);
   if(changed)persist();
   if("showtimes".equals(stage)&&draft!=null&&draft.id.equals(job.id)){rememberScroll();showtimes();}
-  else if("home".equals(stage))home();else if("receipt".equals(stage))refreshReceipt(job.id);
+  else if("home".equals(stage))refreshHomeRows();else if("receipt".equals(stage))refreshReceipt(job.id);
   if(job.explicit)toast(result.path.isEmpty()?"No cover image found. Try Find cover online.":"Movie cover updated");
  }
  private boolean updateCover(Movie m,Importer.CoverResult result,boolean explicit,String initial){
@@ -848,6 +967,7 @@ public class MainActivity extends Activity {
     @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){
      Uri u=r.getUrl();String h=u.getHost();return !"https".equalsIgnoreCase(u.getScheme())||h==null||!(h.equals("google.com")||h.endsWith(".google.com"));
     }
+    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){return blockedWebResource(r);}
     @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){if(browserCover==job)finishBrowserCover(job,new Importer.CoverResult("",""));return true;}
    });
    web.loadUrl(browserArtworkUrl(job,true));
@@ -912,20 +1032,21 @@ public class MainActivity extends Activity {
   boolean has=hasImage(movie.poster);
   if(!explicit&&has&&(manualPoster(movie)||movie.posterPolicy>=PosterSearch.POLICY||("official".equals(movie.posterOrigin)&&movie.posterPolicy>=2)))return;
   String key=artworkKey(movie,"poster"),attemptKey=key;
-  if(activeArtwork.contains(key)||(!retry&&!explicit&&attemptedArtwork.contains(attemptKey)))return;
+  if(activeArtwork.contains(key)||(!explicit&&activeArtwork.size()>=12)||(!retry&&!explicit&&attemptedArtwork.contains(attemptKey)))return;
   activeArtwork.add(key);attemptedArtwork.add(attemptKey);
   BrowserCoverJob job=new BrowserCoverJob(movie.id,movie.title,movie.release,movie.poster,key,explicit);
   String link=movie.link;
-  artPool.submit(()->{
+  lookupJobs.put(job.key,artPool.submit(()->{
    Importer.PosterResult found;try{found=new Importer(this).findPoster(job.title,job.release,job.id,link);}catch(Exception e){found=new Importer.PosterResult("",0);}
    final Importer.PosterResult result=found;
    runOnUiThread(()->{
+    lookupJobs.remove(job.key);
     if(isFinishing()||isDestroyed())return;
     if(!coverJobCurrent(job)){activeArtwork.remove(job.key);return;}
     if(!result.path.isEmpty()||(!job.explicit&&hasImage(job.initial)))completePoster(job,result);
     else{coverQueue.addFirst(job);startNextBrowserCover();}
    });
-  });
+  }));
  }
  private void completePoster(BrowserCoverJob job,Importer.PosterResult result){
   activeArtwork.remove(job.key);if(isFinishing()||isDestroyed())return;
@@ -934,7 +1055,7 @@ public class MainActivity extends Activity {
   if(draft!=null&&draft.id.equals(job.id)&&draft.title.equals(job.title)&&PosterSearch.releaseYear(draft.title,draft.release).equals(PosterSearch.releaseYear(job.title,job.release)))updatePoster(draft,result,job.explicit,job.initial);
   if(changed)persist();
   if("showtimes".equals(stage)&&draft!=null&&draft.id.equals(job.id)){rememberScroll();showtimes();}
-  else if("home".equals(stage))home();else if("receipt".equals(stage))refreshReceipt(job.id);
+  else if("home".equals(stage))refreshHomeRows();else if("receipt".equals(stage))refreshReceipt(job.id);
   if(job.explicit){if(result.path.isEmpty())toast("No matching poster found. Try Find poster online.");else if(result.tier>=PosterSearch.LIKELY_OFFICIAL)toast("Movie poster updated");else toast("Official poster unavailable. Used a movie-related image.");}
  }
  private boolean updatePoster(Movie m,Importer.PosterResult result,boolean explicit,String initial){
@@ -951,7 +1072,7 @@ public class MainActivity extends Activity {
  }
  private void applyArtwork(String id,String title,String kind,String file,boolean replace){
   if(file==null||file.isEmpty())return;boolean changed=false;
-  for(Movie m:movies)if(m.id.equals(id)&&m.title.equals(title)){
+  for(Movie m:movies)if((draft==null||!draft.id.equals(id))&&m.id.equals(id)&&m.title.equals(title)){
    if(kind.equals("poster")&&(replace||!hasImage(m.poster))){m.poster=file;m.posterOrigin="manual";m.posterPolicy=PosterSearch.POLICY;changed=true;}
    if(kind.equals("cover")&&(replace||!hasUsableCover(m))){m.cover=file;m.coverOrigin="manual";m.coverPolicy=CoverSearch.POLICY;changed=true;}
   }
@@ -959,7 +1080,7 @@ public class MainActivity extends Activity {
    if(kind.equals("poster")&&(replace||!hasImage(draft.poster))){draft.poster=file;draft.posterOrigin="manual";draft.posterPolicy=PosterSearch.POLICY;}
    if(kind.equals("cover")&&(replace||!hasUsableCover(draft))){draft.cover=file;draft.coverOrigin="manual";draft.coverPolicy=CoverSearch.POLICY;}
   }
-  if(changed)persist();
+  if(changed)persist();persistDraft();
  }
  /** Visible browser fallback. Works with the normal image search page and lets
   * the user choose an exact poster/still, without exposing a JS bridge. */
@@ -975,7 +1096,7 @@ public class MainActivity extends Activity {
   LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(0,dp(50),1);bp.setMargins(dp(5),0,0,0);controls.addView(bing,bp);add(root,controls);
   TextView instructions=text("Press and hold an image to use it. Choose a "+(kind.equals("cover")?"wide movie still.":"vertical movie poster."),13,MUTED,false);pad(instructions,16,0,16,9);add(root,instructions);
   WebView web=new WebView(this);artworkView=web;web.setBackgroundColor(BG);WebSettings settings=web.getSettings();settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-  web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return !"https".equalsIgnoreCase(request.getUrl().getScheme());}});
+  web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return !NetworkSafety.syntax(request.getUrl().toString());}@Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){return blockedWebResource(r);}});
   web.setOnLongClickListener(v->{
    WebView.HitTestResult hit=web.getHitTestResult();
    if(hit==null)return false;int type=hit.getType();
@@ -990,6 +1111,10 @@ public class MainActivity extends Activity {
   root.addView(web,new LinearLayout.LayoutParams(-1,0,1));LinearLayout bottom=horizontal();pad(bottom,12,8,12,8);bottom.addView(button("From phone",false,()->{showtimes();pickImage(kind);}),new LinearLayout.LayoutParams(0,dp(48),1));TextView pasted=button("Image link",false,()->pasteArtworkLink(kind));LinearLayout.LayoutParams pl=new LinearLayout.LayoutParams(0,dp(48),1);pl.setMargins(dp(8),0,0,0);bottom.addView(pasted,pl);add(root,bottom);
   web.loadUrl(kind.equals("poster")?PosterSearch.searchUrl(false,PosterSearch.officialQuery(queryTitle,release)):GoogleCoverSearch.searchUrl(queryTitle,release,true));
  }
+ private WebResourceResponse blockedWebResource(WebResourceRequest request){
+  String url=request.getUrl().toString();if(url.startsWith("data:image/"))return null;
+  try{NetworkSafety.check(url);return null;}catch(Exception e){return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));}
+ }
  private void pasteArtworkLink(String kind){LinearLayout box=vertical();pad(box,20,12,20,8);EditText e=editField("https://…","",false);e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);add(box,e);new AlertDialog.Builder(this).setTitle("Image link").setView(box).setNegativeButton("Cancel",null).setPositiveButton("Use image",(d,i)->{String url=e.getText().toString().trim();if(ArtworkSearch.isImageUrl(url))downloadSelectedArtwork(url,"",kind);else toast("Enter a direct HTTPS image link.");}).show();}
  private void confirmArtwork(String url,String referer,String kind){if(artworkPickBusy)return;new AlertDialog.Builder(this).setTitle(kind.equals("poster")?"Use this poster?":"Use this movie still?").setNegativeButton("Cancel",null).setPositiveButton("Use image",(d,i)->downloadSelectedArtwork(url,referer,kind)).show();}
  private void downloadSelectedArtwork(String url,String referer,String kind){
@@ -1000,10 +1125,10 @@ public class MainActivity extends Activity {
   });});
  }
  private void tickets(){
-  if(draft==null){home();return;}start("tickets");requestMetadata(draft,false);LinearLayout header=horizontal();pad(header,10,12,12,12);header.addView(iconButton("‹","Back to showtimes",()->showtimes()),new LinearLayout.LayoutParams(dp(44),dp(48)));LinearLayout title=vertical();add(title,text(draft.title,23,WHITE,true));add(title,text(location+" · "+dayLabel(day)+" · "+Schedule.time(selectedMinute),14,MUTED,false));header.addView(title,new LinearLayout.LayoutParams(0,-2,1));header.addView(iconButton("×","Cancel",()->home()),new LinearLayout.LayoutParams(dp(44),dp(48)));add(root,header);divider(root);
+  if(draft==null){home();return;}start("tickets");requestMetadata(draft,false);LinearLayout header=horizontal();pad(header,10,12,12,12);header.addView(iconButton("‹","Back to showtimes",()->showtimes()),new LinearLayout.LayoutParams(dp(44),dp(48)));LinearLayout title=vertical();add(title,text(draft.title,23,WHITE,true));add(title,text(location+" · "+dayLabel(day)+" · "+Schedule.time(selectedMinute),14,MUTED,false));header.addView(title,new LinearLayout.LayoutParams(0,-2,1));header.addView(iconButton("×","Cancel",()->backFromShowtimes()),new LinearLayout.LayoutParams(dp(44),dp(48)));add(root,header);divider(root);
   LinearLayout body=vertical();pad(body,22,24,22,24);root.addView(scroller(body),new LinearLayout.LayoutParams(-1,0,1));add(body,text("Select your tickets",25,WHITE,true));space(body,20);
   TextView[] number=new TextView[3],minus=new TextView[3];LinearLayout footer=vertical();pad(footer,18,16,18,14);footer.setBackgroundColor(PANEL);TextView total=text("",16,WHITE,true);add(footer,total);space(footer,10);TextView save=button("Save",true,()->saveMovie());add(footer,save);
-  Runnable refresh=()->{int n=counts[0]+counts[1]+counts[2];total.setText(n+" "+(n==1?"ticket":"tickets")+" · FREE");save.setAlpha(n==0?0.45f:1);save.setEnabled(n>0);for(int i=0;i<3;i++)if(number[i]!=null){number[i].setText(Integer.toString(counts[i]));minus[i].setAlpha(counts[i]==0?0.35f:1);minus[i].setEnabled(counts[i]>0);}};
+  Runnable refresh=()->{persistDraft();int n=counts[0]+counts[1]+counts[2];total.setText(n+" "+(n==1?"ticket":"tickets")+" · FREE");save.setAlpha(n==0?0.45f:1);save.setEnabled(n>0);for(int i=0;i<3;i++)if(number[i]!=null){number[i].setText(Integer.toString(counts[i]));minus[i].setAlpha(counts[i]==0?0.35f:1);minus[i].setEnabled(counts[i]>0);}};
   String[] types={"Adult","Child","Senior"},ages={"","Age 2–12","Age 60+"};
   for(int i=0;i<3;i++){int k=i;LinearLayout row=horizontal();pad(row,0,19,0,19);LinearLayout names=vertical();add(names,text(types[i],23,WHITE,true));if(!ages[i].isEmpty())add(names,text(ages[i],13,MUTED,false));row.addView(names,new LinearLayout.LayoutParams(0,-2,1));
    TextView price=text("FREE",16,ACCENT,true);pad(price,0,0,12,0);row.addView(price);
@@ -1015,20 +1140,36 @@ public class MainActivity extends Activity {
  private void saveMovie(){
   if(draft==null||draft.title.trim().isEmpty()||counts[0]+counts[1]+counts[2]==0)return;
   if(location.isEmpty()){toast("Choose a location first");showtimes();selectLocation();return;}
-  if(!Schedule.available(day,selectedMinute,LocalDateTime.now())){toast("That showtime has passed. Choose another time.");showPm=Schedule.availablePeriod(day,showPm,LocalDateTime.now());showtimes();return;}
-  if(!MovieDetails.hasDescription(draft.description)){requestMetadata(draft,false);promptDescription(draft,true);return;}
-  draft.date=day.toString();draft.location=location;draft.minute=selectedMinute;draft.tickets=counts.clone();for(String s:splitGenres(draft.genre))addUnique(genres,s);sortGenres();int idx=-1;for(int i=0;i<movies.size();i++){Movie m=movies.get(i);if(m.id.equals(draft.id)||(!draft.link.isEmpty()&&m.link.equals(draft.link))){idx=i;break;}}
-  if(idx>=0){Movie old=movies.get(idx);if(!old.id.equals(draft.id)){MovieReminders.remove(this,old.id);draft.reminderEnabled=old.reminderEnabled;draft.reminderSound=old.reminderSound;draft.reminderLoop=old.reminderLoop;}movies.set(idx,draft);}else movies.add(0,draft);
-  Movie saved=draft;metadataFollowId=saved.id;activeGenre=ALL;persist();MovieReminders.dismiss(this,saved.id);MovieReminders.schedule(this,saved);home();toast(saved.reminderEnabled?"Movie saved · reminder set":"Movie saved");maybePromptReminderAccess();
+  if(!Schedule.available(day,selectedMinute,ZonedDateTime.now())){toast("That showtime has passed. Choose another time.");showPm=Schedule.availablePeriod(day,showPm,LocalDateTime.now());showtimes();return;}
+
+  ArrayList<Movie> matches=new ArrayList<>();
+  for(Movie candidate:movies){if(candidate.id.equals(draft.id)){commitScreening(candidate);return;}if(ScreeningIdentity.same(draft.title,draft.release,draft.link,draft.imdbUrl,candidate.title,candidate.release,candidate.link,candidate.imdbUrl))matches.add(candidate);}
+  if(matches.isEmpty()){commitScreening(null);return;}
+  // A platform AlertDialog message replaces its list content. Use a list-only
+  // dialog so all three screening choices are visible and actionable.
+  new AlertDialog.Builder(this).setTitle("Movie already saved")
+   .setItems(new String[]{"Update existing screening","Create another screening","Cancel"},(dialog,choice)->{
+    if(choice==1)commitScreening(null);
+    else if(choice==0){if(matches.size()==1)commitScreening(matches.get(0));else{String[] labels=new String[matches.size()];for(int i=0;i<labels.length;i++)labels[i]=screeningLabel(matches.get(i));new AlertDialog.Builder(this).setTitle("Choose screening to update").setItems(labels,(d,w)->commitScreening(matches.get(w))).setNegativeButton("Cancel",null).show();}}
+   }).show();
+ }
+ private void commitScreening(Movie existing){
+  if(draft==null||!Schedule.available(day,selectedMinute,ZonedDateTime.now())){toast("Choose a future showtime");showtimes();return;}
+  draft.date=day.toString();draft.location=location;draft.minute=selectedMinute;draft.tickets=counts.clone();
+  for(String genre:splitGenres(draft.genre))addUnique(genres,genre);sortGenres();
+  if(existing!=null){
+   if(!draft.id.equals(existing.id)){Importer.fillDetails(draft,Importer.detailsOf(existing));if(draft.poster.isEmpty()||manualPoster(existing)){draft.poster=existing.poster;draft.posterOrigin=existing.posterOrigin;draft.posterPolicy=existing.posterPolicy;}if(draft.cover.isEmpty()||manualCover(existing)){draft.cover=existing.cover;draft.coverOrigin=existing.coverOrigin;draft.coverPolicy=existing.coverPolicy;}}
+   draft.id=existing.id;draft.reminderEnabled=existing.reminderEnabled;draft.reminderSound=existing.reminderSound;draft.reminderLoop=existing.reminderLoop;movies.set(movies.indexOf(existing),draft);}else movies.add(0,draft);
+  Movie saved=draft;metadataFollowId=saved.id;persist();MovieReminders.dismiss(this,saved.id);MovieReminders.schedule(this,saved);home();toast("Movie saved · "+MovieReminders.summary(this,saved));maybePromptReminderAccess();
  }
  @Override public void onBackPressed(){
   switch(BackNavigation.resolve(stage,activeGenre)){
    case SHOWTIMES:showtimes();return;
    case LEAVE_SHOWTIMES:backFromShowtimes();return;
-   case MOVIES:importToken++;home();return;
+   case MOVIES:importToken++;if(importJob!=null)importJob.cancel(true);home();return;
    case ALL_MOVIES:activeGenre=ALL;persist();home();return;
    default:super.onBackPressed();
   }
  }
- @Override protected void onDestroy(){if(genreMenu!=null)genreMenu.dismiss();foreground=false;importToken++;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);pool.shutdownNow();artPool.shutdownNow();coverPool.shutdownNow();metadataPool.shutdownNow();coverQueue.clear();browserCover=null;destroyCoverBrowser();clockHandler.removeCallbacksAndMessages(null);if(artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}super.onDestroy();}
+ @Override protected void onDestroy(){if(genreMenu!=null)genreMenu.dismiss();foreground=false;importToken++;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);imageLoader.close();pool.shutdownNow();artPool.shutdownNow();coverPool.shutdownNow();metadataPool.shutdownNow();coverQueue.clear();browserCover=null;destroyCoverBrowser();clockHandler.removeCallbacksAndMessages(null);if(artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}super.onDestroy();}
 }
