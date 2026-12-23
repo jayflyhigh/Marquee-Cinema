@@ -1,0 +1,93 @@
+package com.jayflyhigh.marquee.home;
+
+import java.net.*;
+import java.util.*;
+import java.util.regex.*;
+
+/** One share identity pipeline for Google app, browser, URL, and text shares. */
+public final class ShareImport {
+ private static final Pattern URL=Pattern.compile("https?://[^\\s<>\\\"']+",Pattern.CASE_INSENSITIVE);
+ private static final Pattern YEAR=Pattern.compile("(?i)\\s+(?:movie|film|tv show|series)\\s+((?:18|19|20)\\d{2})$|\\s+((?:18|19|20)\\d{2})\\s+(?:movie|film|tv show|series)$");
+ private ShareImport(){}
+ public static String url(String text){Matcher m=URL.matcher(text==null?"":text);return m.find()?m.group().replaceFirst("[),.;]+$",""):"";}
+ public static String caption(String text){return URL.matcher(text==null?"":text).replaceAll("").replaceFirst("(?i)^\\s*check out\\s+","").trim();}
+ private static String parameter(String link,String... keys){
+  try{String q=new URI(link).getRawQuery();if(q==null)return "";
+   for(String k:keys)for(String pair:q.split("&")){int p=pair.indexOf('=');if(p>0&&URLDecoder.decode(pair.substring(0,p),"UTF-8").equals(k))return URLDecoder.decode(pair.substring(p+1),"UTF-8").trim();}
+  }catch(Exception ignored){}
+  return "";
+ }
+ public static String searchQuery(String link){
+  if(!MovieTitle.searchLink(link))return "";
+  String q=parameter(link,"q","query","p");
+  return URL.matcher(q).find()?"":q;
+ }
+ public static String target(String link){
+  try{URI uri=new URI(link);
+   if(MovieTitle.searchLink(link)&&"/url".equals(uri.getPath())){
+    String target=parameter(link,"url","q");
+    if(URL.matcher(target).matches())return target;
+   }
+  }catch(Exception ignored){}
+  return link;
+ }
+ private static String cleanQuery(String query){
+  String clean=MovieTitle.clean(query,"https://www.google.com/search");
+  clean=YEAR.matcher(clean).replaceFirst("");
+  return clean.replaceFirst("(?i)\\s+(?:full movie|movie poster|movie|film|tv show|series|trailer|cast|release date|rating|runtime|watch online)$","").trim();
+ }
+ private static String candidate(String shared,String link){
+  for(String line:caption(shared).split("[\\r\\n]+")){
+   String t=MovieTitle.shareTitle(line,link);
+   if(!t.isEmpty())return t;
+  }
+  return "";
+ }
+ private static String slugTitle(String link){
+  // URL-only shares from recognizable film sites still have a useful
+  // identity if the HTTP request is blocked or the site requires sign-in.
+  try{URI uri=new URI(link);String host=MovieTitle.host(link),path=uri.getPath(),s="";
+   if(path==null)return "";
+   if(host.endsWith("wikipedia.org")&&path.startsWith("/wiki/"))s=path.substring(6).replace('_',' ');
+   else if(host.endsWith("rottentomatoes.com")&&path.matches("/m/[^/]+/?"))s=path.substring(3).replaceAll("/$","").replace('_',' ');
+   else if(host.endsWith("themoviedb.org")&&path.matches("/(?:movie|tv)/\\d+-[^/]+/?"))s=path.replaceFirst("^/(?:movie|tv)/\\d+-","").replaceAll("/$","").replace('-',' ');
+   else if(host.endsWith("letterboxd.com")&&path.matches("/film/[^/]+/?"))s=path.substring(6).replaceAll("/$","").replace('-',' ');
+   return MovieTitle.clean(s,link);
+  }catch(Exception e){return "";}
+ }
+ private static String key(String s){return s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]","");}
+ public static String title(String link,String shared){
+  String query=searchQuery(target(link)),provided=candidate(shared,link);
+  if(query.isEmpty())return displayCase(provided.isEmpty()?slugTitle(target(link)):provided);
+  String clean=cleanQuery(query);
+  // Prefer a real share caption for casing (and for titles ending in
+  // "Movie"), but do not let unrelated browser captions replace the query.
+  if(!provided.isEmpty()&&key(provided).equals(key(clean)))return displayCase(provided);
+  return displayCase(clean);
+ }
+ public static String year(String link,String shared){
+  String q=searchQuery(target(link));Matcher m=YEAR.matcher(q);
+  String y=MovieTitle.year(q,link,"");
+  if(!y.isEmpty())return y;
+  if(m.find())return m.group(1)!=null?m.group(1):m.group(2);
+  return MovieTitle.year(caption(shared),link,"");
+ }
+ /** Only a fallback for all-lowercase search text. A verified page title
+  * always wins, preserving acronyms, punctuation and official casing. */
+ public static String displayCase(String title){
+  if(title==null||title.isEmpty()||!title.equals(title.toLowerCase(Locale.ROOT)))return title==null?"":title;
+  String[] words=title.split(" ");StringBuilder result=new StringBuilder();
+  Set<String> minor=new HashSet<>(Arrays.asList("a","an","the","and","or","but","of","to","in","for","on","at","with","by","from","as"));
+  for(int i=0;i<words.length;i++){String word=words[i];if(i>0)result.append(' ');
+   if(i>0&&i<words.length-1&&minor.contains(word)&&!words[i-1].endsWith(":")){result.append(word);continue;}
+   boolean capital=true;
+   for(int j=0;j<word.length();j++){char ch=word.charAt(j);if(capital&&Character.isLetter(ch)){result.append(Character.toUpperCase(ch));capital=false;}else{result.append(ch);if(ch=='-'||ch=='/')capital=true;}}
+  }
+  return result.toString();
+ }
+ public static String combine(String text,String subject){
+  String raw=text==null?"":text.trim(),heading=subject==null?"":subject.trim();
+  if(heading.isEmpty()||raw.contains(heading))return raw;
+  return raw.isEmpty()?heading:heading+"\n"+raw;
+ }
+}

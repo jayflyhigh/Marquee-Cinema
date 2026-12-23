@@ -8,7 +8,8 @@
     <application android:label="Marquee Cinema" android:icon="@drawable/app_icon" android:theme="@style/AppTheme" android:allowBackup="true" android:usesCleartextTraffic="false" android:supportsRtl="true">
         <activity android:name="com.jayflyhigh.marquee.home.MainActivity" android:exported="true" android:launchMode="singleTask" android:enableOnBackInvokedCallback="false" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
-            <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
+            <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/*"/></intent-filter>
+            <intent-filter><action android:name="android.intent.action.SEND_MULTIPLE"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/*"/></intent-filter>
         </activity>
         <provider android:name="com.jayflyhigh.marquee.home.ReceiptShareProvider"
             android:authorities="com.jayflyhigh.marquee.cinema.receiptshare"

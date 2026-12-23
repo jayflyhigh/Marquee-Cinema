@@ -16,20 +16,9 @@ public class Importer {
  public Importer(Context c){context=c.getApplicationContext();}
  static final String UA="Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
  static final String[] GENRES=("Action|Adventure|Animation|Anime|Anthology|Art House|Biography|Black Comedy|Buddy|Children|Christmas|Classic|Comedy|Coming of Age|Concert|Costume Drama|Courtroom|Crime|Cult|Cyberpunk|Dance|Dark Comedy|Disaster|Documentary|Drama|Dystopian|Epic|Experimental|Family|Fantasy|Faith-Based|Film Noir|Found Footage|Gangster|Gothic|Historical|Historical Fiction|History|Holiday|Horror|Independent|Legal|LGBTQ+|Martial Arts|Medical|Military|Mockumentary|Monster|Music|Musical|Mystery|Nature|Neo-Noir|Noir|Paranormal|Period Drama|Political|Post-Apocalyptic|Psychological|Psychological Horror|Psychological Thriller|Road Movie|Romance|Romantic Comedy|Romantic Drama|Satire|Science Fiction|Short Film|Silent Film|Slasher|Space|Sport|Spy|Steampunk|Stop Motion|Superhero|Supernatural|Survival|Suspense|Teen|Thriller|Time Travel|Tragedy|True Crime|Vampire|War|Western|Zombie").split("\\|");
- public static String findUrl(String text){Matcher m=Pattern.compile("https?://[^\\s<>\\\"']+",Pattern.CASE_INSENSITIVE).matcher(text==null?"":text);return m.find()?m.group().replaceFirst("[),.;]+$",""):"";}
- public static String queryTitle(String link,String shared){
-  if(MovieTitle.searchLink(link))try{Uri u=Uri.parse(link);String q=u.getQueryParameter("q");if(q==null)q=u.getQueryParameter("query");if(q!=null&&!q.startsWith("http"))return cleanQuery(q);}catch(Exception ignored){}
-  String t=(shared==null?"":shared.replace(link,"")).trim().replaceFirst("(?i)^check out\\s+","");
-  return MovieTitle.shareTitle(t,link);
- }
- private static String sharedYear(String link,String shared){
-  if(MovieTitle.searchLink(link))try{Uri uri=Uri.parse(link);String q=uri.getQueryParameter("q");if(q==null)q=uri.getQueryParameter("query");String y=MovieTitle.year(q,link,"");if(!y.isEmpty())return y;}catch(Exception ignored){}
-  return MovieTitle.year(shared==null?"":shared.replace(link,""),link,"");
- }
- static String cleanQuery(String q){
-  String t=MovieTitle.clean(q,"https://www.google.com/search");
-  return t.replaceFirst("(?i)\\s+(?:full movie|movie poster|movie|film|tv show|show|series|trailer|cast|release date|rating|runtime|watch online)$","").trim();
- }
+ public static String findUrl(String text){return ShareImport.url(text);}
+ public static String queryTitle(String link,String shared){return ShareImport.title(link,shared);}
+ private static String sharedYear(String link,String shared){return ShareImport.year(link,shared);}
  private static String norm(String s){return s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]","");}
  private static boolean matches(String q,String t){if(q.isEmpty()||t.isEmpty())return false;if(PosterSearch.exactMovieTitle(q,t))return true;String a=norm(q.replaceFirst("(?i)\\s+(?:movie|film)\\s+(?:19|20)\\d{2}$","").replaceFirst("\\s*\\(?(?:19|20)\\d{2}\\)?$","")),b=norm(t.replaceFirst("(?i)\\s*\\(.*?\\)$",""));return !a.isEmpty()&&!b.isEmpty()&&(a.equals(b)||(a.length()>=5&&b.equals(a+"film"))||(a.length()>=5&&a.equals(b+"movie")));}
  private static boolean goodUrl(String s){return NetworkSafety.syntax(s);}
@@ -103,7 +92,7 @@ public class Importer {
   structured(d,m,imgs,true);
   String detected=GoogleMetadata.title(d,m.title,m.release);
   MovieDetails panel=GoogleMetadata.parse(d,m.title,m.release);
-  if(!detected.isEmpty()&&!panel.empty())m.title=detected;
+  if(!detected.isEmpty()&&(!panel.empty()||m.title.equalsIgnoreCase(detected)||PosterSearch.catalogTitleEquals(m.title+" movie",detected)||PosterSearch.catalogTitleEquals(m.title+" film",detected)))m.title=detected;
   fillDetails(m,panel);
  }
  static String linkTo(Document d,String host,String pattern){for(Element a:d.select("a[href]")){String s=a.absUrl("href");try{Uri u=Uri.parse(s);if(u.getPath()!=null&&u.getPath().equals("/url")){String q=u.getQueryParameter("q");if(q==null)q=u.getQueryParameter("url");if(q!=null)s=q;}URL v=new URL(s);if((v.getHost().equals(host)||v.getHost().endsWith("."+host))&&v.getPath().matches(pattern)&&goodUrl(s))return s.split("#")[0].split("\\?")[0];}catch(Exception ignored){}}return "";}
@@ -121,7 +110,7 @@ public class Importer {
  }
  public Movie run(String raw){
   String link=findUrl(raw);Movie m=new Movie();m.id=UUID.randomUUID().toString();m.link=goodUrl(link)?link:"";m.title=queryTitle(link,raw);m.release=sharedYear(link,raw);URLs imgs=new URLs();Document d=null;String resolved=link,wiki="";
-  if(!link.isEmpty())try{d=get(link);resolved=d.location();String query=queryTitle(resolved,raw);if(!query.isEmpty()&&MovieTitle.searchLink(resolved))m.title=query;String host=MovieTitle.host(resolved);
+  String target=ShareImport.target(link);if(!target.isEmpty()&&ShareImport.searchQuery(target).isEmpty())try{d=get(target);resolved=d.location();String query=queryTitle(resolved,raw);if(!query.isEmpty()&&MovieTitle.searchLink(resolved))m.title=query;if(m.release.isEmpty())m.release=sharedYear(resolved,raw);String host=MovieTitle.host(resolved);
    if(host.endsWith("wikipedia.org")){wiki(d,m,imgs,true);}
    else if(MovieTitle.searchLink(resolved)){google(d,m,imgs);imgs.imdb=linkTo(d,"imdb.com","/title/tt[0-9]+/?");wiki=linkTo(d,"wikipedia.org","/wiki/[^:]+");}
    else{
@@ -145,6 +134,14 @@ public class Importer {
    }
   }catch(Exception ignored){}
   m.title=MovieTitle.clean(m.title,resolved,d==null?"":MovieTitle.siteName(d));
+  // Run the same ordinary Google movie query for every share origin,
+  // including browser search URLs with client/tracking parameters.
+  // Direct movie pages and resolved share links can supply identity first.
+  if(!m.title.isEmpty()&&!Thread.currentThread().isInterrupted())try{
+   Document search=get(GoogleMetadata.searchUrl(m.title,m.release));
+   google(search,m,imgs);
+   imgs.imdb=choose(imgs.imdb,linkTo(search,"imdb.com","/title/tt[0-9]+/?"));
+  }catch(Exception ignored){}
   m.imdbUrl=imgs.imdb;
   // Metadata recovery takes place in the same background lookup for every
   // share origin. The initial page provides identity and any reliable data
