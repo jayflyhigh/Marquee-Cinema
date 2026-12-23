@@ -643,13 +643,37 @@ public class MainActivity extends Activity {
    importToken++;if(importJob!=null)importJob.cancel(true);initDraft(local);editMovie();
   }));
   importJob=pool.submit(()->{
+   Importer importer=new Importer(this);
    Movie fetched;
-   try{fetched=new Importer(this).run(raw);}catch(Exception | LinkageError e){fetched=local;}
-   Movie result=fetched.title.isEmpty()?local:fetched;
-   runOnUiThread(()->finishImport(token,result));
+   try{fetched=importer.run(raw);}catch(Exception | LinkageError e){fetched=local;}
+   Movie result=fetched;
+   runOnUiThread(()->{
+    if(token!=importToken||isFinishing()||isDestroyed()||!"import".equals(stage))return;
+    if(result.title.isEmpty()&&(result.searchOrigin||local.searchOrigin)){
+     showFilmMatches(raw,token,importer.choices);return;
+    }
+    finishImport(token,result);
+   });
   });
-  // Keep slow websites from blocking showtimes. initDraft starts background lookups.
-  if(!local.title.isEmpty())clockHandler.postDelayed(()->finishImport(token,local),3500);
+  // Only a direct movie caption can bypass a slow page. Never race a query against its result.
+  if(!local.searchOrigin&&!local.title.isEmpty())clockHandler.postDelayed(()->finishImport(token,local),3500);
+ }
+ private void showFilmMatches(String raw,int token,List<ShareImport.Film> choices){
+  start("import");titleBar("Import movie",()->{importToken++;home();});
+  LinearLayout box=vertical();pad(box,20,12,20,24);
+  add(box,text(choices.isEmpty()?"No movie matched":"Choose your movie",22,WHITE,true));space(box,12);
+  if(choices.isEmpty()){
+   add(box,text("The shared search didn’t identify a movie. Try again or share the movie card from Google.",15,MUTED,false));
+   space(box,16);
+  }
+  for(ShareImport.Film film:choices){
+   menuItem(box,"poster",film.title,film.year,ACCENT,()->finishImport(token,Importer.fromFilm(film,raw)));
+  }
+  space(box,8);add(box,button("Try again",choices.isEmpty(),()->importMovie(raw)));
+  space(box,10);add(box,button("Enter movie manually",false,()->{
+   Movie manual=Importer.sharedDraft(raw);manual.title="";finishImport(token,manual);
+  }));
+  root.addView(scroller(box),new LinearLayout.LayoutParams(-1,0,1));
  }
  private void finishImport(int token,Movie result){
   if(token!=importToken||isFinishing()||isDestroyed()||!"import".equals(stage))return;

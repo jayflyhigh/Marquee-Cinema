@@ -13,6 +13,7 @@ import java.util.regex.*;
 
 public class Importer {
  private final Context context;
+ final List<ShareImport.Film> choices=new ArrayList<>();
  public Importer(Context c){context=c.getApplicationContext();}
  static final String UA="Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
  static final String[] GENRES=("Action|Adventure|Animation|Anime|Anthology|Art House|Biography|Black Comedy|Buddy|Children|Christmas|Classic|Comedy|Coming of Age|Concert|Costume Drama|Courtroom|Crime|Cult|Cyberpunk|Dance|Dark Comedy|Disaster|Documentary|Drama|Dystopian|Epic|Experimental|Family|Fantasy|Faith-Based|Film Noir|Found Footage|Gangster|Gothic|Historical|Historical Fiction|History|Holiday|Horror|Independent|Legal|LGBTQ+|Martial Arts|Medical|Military|Mockumentary|Monster|Music|Musical|Mystery|Nature|Neo-Noir|Noir|Paranormal|Period Drama|Political|Post-Apocalyptic|Psychological|Psychological Horror|Psychological Thriller|Road Movie|Romance|Romantic Comedy|Romantic Drama|Satire|Science Fiction|Short Film|Silent Film|Slasher|Space|Sport|Spy|Steampunk|Stop Motion|Superhero|Supernatural|Survival|Suspense|Teen|Thriller|Time Travel|Tragedy|True Crime|Vampire|War|Western|Zombie").split("\\|");
@@ -38,6 +39,7 @@ public class Importer {
   for(int redirects=0;redirects<6;redirects++){
    if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
    if(shared!=null&&!ShareImport.searchQuery(url).isEmpty()){
+    shared.searchOrigin=true;
     String name=ShareImport.fallback(url,"");
     if(!name.isEmpty()&&shared.title.isEmpty())shared.title=name;
     if(shared.release.isEmpty())shared.release=ShareImport.year(url,"");
@@ -120,20 +122,46 @@ public class Importer {
   Element img=inf.selectFirst(".infobox-image img, td.infobox-image img, td img");if(img!=null){posterCandidate(imgs,imageSrc(img));posterCandidate(imgs,ArtworkSearch.resolve(d.location(),img.attr("src")));}posterCandidate(imgs,meta(d,"og:image"));imgs.imdb=choose(imgs.imdb,linkTo(d,"imdb.com","/title/tt[0-9]+/?"));
   imgs.verifiedStills.addAll(CoverSearch.pageCandidates(d,m.title,m.release));
  }
+ private ShareImport.Film findFilm(String hint,String release)throws Exception{
+  String query=ShareImport.catalogQuery(hint).trim();
+  if(query.isEmpty()||query.length()>120||Thread.currentThread().isInterrupted())return null;
+  String url="https://v3.sg.media-imdb.com/suggestion/x/"+URLEncoder.encode(query,"UTF-8").replace("+","%20")+".json";
+  byte[] data=NetworkSafety.download(url,UA,"application/json",350000,3000);
+  JSONArray entries=new JSONObject(new String(data,"UTF-8")).optJSONArray("d");
+  if(entries==null)return null;
+  Set<String> ids=new HashSet<>();
+  for(int i=0;i<entries.length()&&choices.size()<8;i++){
+   JSONObject entry=entries.optJSONObject(i);if(entry==null)continue;
+   String id=entry.optString("id"),title=entry.optString("l").trim(),year=entry.optString("y");
+   String type=entry.optString("qid",entry.optString("q"));
+   if(!id.matches("tt\\d+")||!year.matches("(?:18|19|20)\\d{2}")||title.isEmpty()||title.length()>180)continue;
+   if(!type.matches("(?i)movie|feature|tvMovie|tv movie|tvSeries|tv series|tvMiniSeries|tv mini series|short"))continue;
+   if(ids.add(id))choices.add(new ShareImport.Film(title,year,id));
+  }
+  return ShareImport.matchFilm(choices,hint,release);
+ }
+ static Movie fromFilm(ShareImport.Film film,String raw){
+  Movie m=sharedDraft(raw);m.title=film.title;m.release=film.year;
+  m.imdbUrl="https://www.imdb.com/title/"+film.id+"/";return m;
+ }
  static Movie sharedDraft(String raw){
   String link=findUrl(raw);
   Movie draft=new Movie();
   draft.id=UUID.randomUUID().toString();
   draft.link=goodUrl(link)?link:"";
-  draft.title=ShareImport.fallback(link,raw);
+  draft.searchOrigin=ShareImport.needsCatalog(link,raw);
+  draft.title=draft.searchOrigin?"":ShareImport.fallback(link,raw);
   draft.release=sharedYear(link,raw);
   return draft;
  }
  public Movie run(String raw){
-  String link=findUrl(raw);Movie m=sharedDraft(raw);URLs imgs=new URLs();Document d=null;String resolved=link;
+  String link=findUrl(raw);Movie m=sharedDraft(raw);choices.clear();
+  if(m.searchOrigin)m.title=ShareImport.fallback(link,raw);
+  URLs imgs=new URLs();Document d=null;String resolved=link;
   boolean verified=false;String target=ShareImport.target(link);if(!target.isEmpty())try{d=safeDocument(target,UA,3500000,m);resolved=d.location();String query=queryTitle(resolved,raw);if(m.title.isEmpty()&&!query.isEmpty()&&MovieTitle.searchLink(resolved))m.title=ShareImport.fallback(resolved,raw);if(m.release.isEmpty())m.release=sharedYear(resolved,raw);String host=MovieTitle.host(resolved);
    if(host.endsWith("wikipedia.org")){wiki(d,m,imgs,true);verified=d.selectFirst("table.infobox")!=null&&!m.title.isEmpty()&&d.select("table.infobox").text().contains("Directed by");}
    else if(MovieTitle.searchLink(resolved)){
+    m.searchOrigin=true;
     String entity=ShareImport.selectedTitle(d,m.release);
     if(!entity.isEmpty()){m.title=entity;verified=true;}
     verified=google(d,m,imgs)||verified;
@@ -163,8 +191,12 @@ public class Importer {
   if(fallback.isEmpty())fallback=ShareImport.fallback(link,raw);
   if(fallback.isEmpty()&&!m.title.isEmpty())fallback=ShareImport.fallback("",m.title);
   if(!verified)m.title=MovieTitle.clean(m.title,resolved,d==null?"":MovieTitle.siteName(d));
+  if(m.searchOrigin&&!verified&&!m.title.isEmpty())try{
+   ShareImport.Film film=findFilm(m.title,m.release);
+   if(film!=null)return fromFilm(film,raw);
+  }catch(Exception ignored){}
   // Search terms are hints only. Resolve a catalog name before starting artwork or saving.
-  if(!m.title.isEmpty()&&!Thread.currentThread().isInterrupted()&&(!verified||detailsOf(m).needsMore()))try{
+  if(!m.title.isEmpty()&&!Thread.currentThread().isInterrupted()&&!verified)try{
    String hint=verified?m.title:ShareImport.lookupTitle(m.title);
    Document search=get(GoogleMetadata.searchUrl(hint,m.release));
    String original=m.title;
@@ -188,8 +220,8 @@ public class Importer {
     if(MovieDetails.hasDescription(match.overview))m.description=match.overview;
    }
   }catch(Exception ignored){}
-  // A missing catalog response must not erase a usable shared title.
-  if(!verified)m.title=fallback;
+  // A browser query may seed lookups but cannot become a saved movie.
+  if(!verified)m.title=m.searchOrigin?"":fallback;
   m.imdbUrl=imgs.imdb;
   // Metadata recovery takes place in the same background lookup for every
   // share origin. The initial page provides identity and any reliable data

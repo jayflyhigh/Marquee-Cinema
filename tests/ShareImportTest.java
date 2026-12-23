@@ -48,7 +48,7 @@ public class ShareImportTest {
   check(ShareImport.filmResult(Jsoup.parse(result+remake,google),"Dune 2021","")[2].equals("tt1160419"),"release year identifies remake");
   check(ShareImport.filmResult(Jsoup.parse(result,google),"Other movie","")==null,"unrelated film rejected");
   check(ShareImport.filmResult(Jsoup.parse(result,google),"Dune","1984")==null,"wrong release rejected");
-  check(ShareImport.fallback(browser,browser).equals("Back to the Future"),"keep browser title if offline");
+  check(ShareImport.fallback(browser,browser).equals("Back to the Future"),"browser lookup hint");
   check(ShareImport.fallback(messy,messy).equals("Back to the Future"),"clean a search instead of copying its terms");
   check(ShareImport.fallback(original,original).isEmpty(),"do not save a descriptive search");
   check(ShareImport.fallback(original,"Back to the Future (1985) - IMDb\n"+original).equals("Back to the Future"),"movie caption wins over a question");
@@ -56,6 +56,21 @@ public class ShareImportTest {
   check(ShareImport.fallback("https://share.google/abc","https://share.google/abc").isEmpty(),"never use an opaque URL as title");
   check(ShareImport.fallback(lego,lego).equals("The Lego Movie"),"preserve Movie in title offline");
   check(ShareImport.fallback("", "interstellar 2014 movie").equals("Interstellar"),"manual share text");
+  check(ShareImport.needsCatalog(browser,browser),"ordinary Google share requires a real record");
+  check(ShareImport.needsCatalog("","interstellar movie - Google Search"),"text-only search label");
+  check(ShareImport.needsCatalog("https://share.google/abc","Dune"),"short search link cannot win a timeout");
+  check(!ShareImport.needsCatalog(rt,rt),"direct film page");
+  var films=new java.util.ArrayList<ShareImport.Film>();
+  films.add(new ShareImport.Film("Dune","1984","tt0087182"));
+  films.add(new ShareImport.Film("Dune","2021","tt1160419"));
+  check(ShareImport.matchFilm(films,"Dune","")==null,"ask which remake");
+  check(ShareImport.matchFilm(films,"Dune 2021","")==films.get(1),"year in search");
+  check(ShareImport.matchFilm(films,"dune movie","1984")==films.get(0),"year in metadata");
+  check(ShareImport.matchFilm(films,"a movie about sand","")==null,"never use free text");
+  films.add(new ShareImport.Film("The LEGO Movie","2014","tt1490017"));
+  check(ShareImport.matchFilm(films,"the lego movie","").title.equals("The LEGO Movie"),"catalog casing and suffix");
+  films.add(new ShareImport.Film("Back to the Future","1985","tt0088763"));
+  check(ShareImport.matchFilm(films,ShareImport.fallback(messy,messy),"1985").title.equals("Back to the Future"),"only the actual film name");
   System.out.println("Browser, Google, shared subject, redirect and year checks passed.");
  }
 }

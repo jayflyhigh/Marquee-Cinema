@@ -35,6 +35,31 @@ public final class ShareImport {
   }catch(Exception ignored){}
   return link;
  }
+ // A search URL, including a short Google redirect, is a lookup request.
+ // Its text is never a display title, even on timeout or a network error.
+ public static boolean needsCatalog(String link,String raw){
+  String resolved=target(link),host=MovieTitle.host(resolved);
+  return MovieTitle.searchLink(resolved)||!searchQuery(resolved).isEmpty()
+    ||host.equals("share.google")||host.equals("g.co")||host.equals("goo.gl")
+    ||caption(raw).matches("(?is).*\\b(?:Google Search|Search Results|Bing Search|DuckDuckGo)\\s*$");
+ }
+ public static final class Film{
+  public final String title,year,id;
+  public Film(String title,String year,String id){this.title=title;this.year=year;this.id=id;}
+ }
+ public static Film matchFilm(List<Film> films,String hint,String release){
+  String year=PosterSearch.releaseYear("",release);
+  Film best=null;int score=0;boolean ambiguous=false;
+  for(Film film:films){
+   if(!year.isEmpty()&&!year.equals(film.year))continue;
+   int rank=PosterSearch.catalogTitleEquals(hint,film.title)?3:
+     PosterSearch.catalogTitleEquals(hint,film.title+" "+film.year)?2:
+     PosterSearch.catalogTitleEquals(lookupTitle(hint),film.title)?1:0;
+   if(rank>score){best=film;score=rank;ambiguous=false;}
+   else if(rank>0&&rank==score&&!film.id.equals(best.id))ambiguous=true;
+  }
+  return ambiguous?null:best;
+ }
  private static String cleanQuery(String query){
   String clean=MovieTitle.clean(query,"https://www.google.com/search")
     .replaceFirst("(?i)^(?:where (?:can i|to) (?:watch|stream)|watch|stream|showtimes for|cast of|what time is)\\s+","")
@@ -96,7 +121,7 @@ public final class ShareImport {
   }
   return "";
  }
- /** Offline fallback only. Never turn a descriptive question or a browser label into a ticket. */
+ /** Clean a lookup hint. Only direct shares may use this without a catalog match. */
  public static String fallback(String link,String raw){
   String name=title(link,raw);
   String caption=candidate(raw,link);
