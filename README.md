@@ -33,7 +33,7 @@ The original [v3.1 APK](downloads/Marquee-Home-Cinema-v3.1.apk) is retained as a
 
 ## Build from source
 
-Requirements: JDK 17 or newer, Android SDK platform 36, Android build-tools 36.0.0, Bash, curl, openssl, and zip. `fetch-deps.sh` downloads the pinned, SHA-256-verified jsoup 1.24.1 dependency from Maven Central.
+Requirements: JDK 17 or newer, Android SDK platform 36, Android build-tools 36.0.0, Bash, curl, openssl, and zip. The pinned jsoup 1.24.1 dependency is vendored in `libs/`; `fetch-deps.sh` verifies its SHA-256 and downloads it from Maven Central only if missing.
 
 Set `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) to your installed Android SDK, then run:
 

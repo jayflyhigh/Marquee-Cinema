@@ -1,9 +1,12 @@
 name: Marquee Android CI
 on:
   push:
-    branches: ['**']
+    branches: [main, fixing-issues]
   pull_request:
   workflow_dispatch:
+concurrency:
+  group: marquee-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
