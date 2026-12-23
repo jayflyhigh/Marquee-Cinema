@@ -48,6 +48,14 @@ public class ShareImportTest {
   check(ShareImport.filmResult(Jsoup.parse(result+remake,google),"Dune 2021","")[2].equals("tt1160419"),"release year identifies remake");
   check(ShareImport.filmResult(Jsoup.parse(result,google),"Other movie","")==null,"unrelated film rejected");
   check(ShareImport.filmResult(Jsoup.parse(result,google),"Dune","1984")==null,"wrong release rejected");
+  check(ShareImport.fallback(browser,browser).equals("Back to the Future"),"keep browser title if offline");
+  check(ShareImport.fallback(messy,messy).equals("Back to the Future"),"clean a search instead of copying its terms");
+  check(ShareImport.fallback(original,original).isEmpty(),"do not save a descriptive search");
+  check(ShareImport.fallback(original,"Back to the Future (1985) - IMDb\n"+original).equals("Back to the Future"),"movie caption wins over a question");
+  check(ShareImport.fallback("https://share.google/abc","Dune (2021)\nhttps://share.google/abc").equals("Dune"),"keep short-link caption");
+  check(ShareImport.fallback("https://share.google/abc","https://share.google/abc").isEmpty(),"never use an opaque URL as title");
+  check(ShareImport.fallback(lego,lego).equals("The Lego Movie"),"preserve Movie in title offline");
+  check(ShareImport.fallback("", "interstellar 2014 movie").equals("Interstellar"),"manual share text");
   System.out.println("Browser, Google, shared subject, redirect and year checks passed.");
  }
 }

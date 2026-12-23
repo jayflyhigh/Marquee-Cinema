@@ -31,9 +31,17 @@ public class Importer {
   CachedDocument(Document document){this.document=document;expires=System.currentTimeMillis()+180000;}
  }
  private static Document safeDocument(String url,String ua,int limit)throws IOException{
+  return safeDocument(url,ua,limit,null);
+ }
+ private static Document safeDocument(String url,String ua,int limit,Movie shared)throws IOException{
   String key=ua+"|"+url; synchronized(DOCUMENT_CACHE){CachedDocument entry=DOCUMENT_CACHE.get(key);if(entry!=null&&entry.expires>System.currentTimeMillis())return entry.document.clone();}
   for(int redirects=0;redirects<6;redirects++){
    if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+   if(shared!=null&&!ShareImport.searchQuery(url).isEmpty()){
+    String name=ShareImport.fallback(url,"");
+    if(!name.isEmpty()&&shared.title.isEmpty())shared.title=name;
+    if(shared.release.isEmpty())shared.release=ShareImport.year(url,"");
+   }
    NetworkSafety.check(url);
    org.jsoup.Connection.Response response=Jsoup.connect(url).userAgent(ua).header("Accept-Language","en-US,en;q=0.9").timeout(6500).maxBodySize(limit).followRedirects(false).ignoreHttpErrors(true).execute();
    if(response.statusCode()>=300&&response.statusCode()<400){String next=response.header("Location");if(next==null)throw new IOException("Missing redirect");url=new URL(new URL(url),next).toString();continue;}
@@ -112,9 +120,18 @@ public class Importer {
   Element img=inf.selectFirst(".infobox-image img, td.infobox-image img, td img");if(img!=null){posterCandidate(imgs,imageSrc(img));posterCandidate(imgs,ArtworkSearch.resolve(d.location(),img.attr("src")));}posterCandidate(imgs,meta(d,"og:image"));imgs.imdb=choose(imgs.imdb,linkTo(d,"imdb.com","/title/tt[0-9]+/?"));
   imgs.verifiedStills.addAll(CoverSearch.pageCandidates(d,m.title,m.release));
  }
+ static Movie sharedDraft(String raw){
+  String link=findUrl(raw);
+  Movie draft=new Movie();
+  draft.id=UUID.randomUUID().toString();
+  draft.link=goodUrl(link)?link:"";
+  draft.title=ShareImport.fallback(link,raw);
+  draft.release=sharedYear(link,raw);
+  return draft;
+ }
  public Movie run(String raw){
-  String link=findUrl(raw);Movie m=new Movie();m.id=UUID.randomUUID().toString();m.link=goodUrl(link)?link:"";m.title=queryTitle(link,raw);m.release=sharedYear(link,raw);URLs imgs=new URLs();Document d=null;String resolved=link;
-  boolean verified=false;String target=ShareImport.target(link);if(!target.isEmpty())try{d=get(target);resolved=d.location();String query=queryTitle(resolved,raw);if(!query.isEmpty()&&MovieTitle.searchLink(resolved))m.title=query;if(m.release.isEmpty())m.release=sharedYear(resolved,raw);String host=MovieTitle.host(resolved);
+  String link=findUrl(raw);Movie m=sharedDraft(raw);URLs imgs=new URLs();Document d=null;String resolved=link;
+  boolean verified=false;String target=ShareImport.target(link);if(!target.isEmpty())try{d=safeDocument(target,UA,3500000,m);resolved=d.location();String query=queryTitle(resolved,raw);if(m.title.isEmpty()&&!query.isEmpty()&&MovieTitle.searchLink(resolved))m.title=ShareImport.fallback(resolved,raw);if(m.release.isEmpty())m.release=sharedYear(resolved,raw);String host=MovieTitle.host(resolved);
    if(host.endsWith("wikipedia.org")){wiki(d,m,imgs,true);verified=d.selectFirst("table.infobox")!=null&&!m.title.isEmpty()&&d.select("table.infobox").text().contains("Directed by");}
    else if(MovieTitle.searchLink(resolved)){
     String entity=ShareImport.selectedTitle(d,m.release);
@@ -142,6 +159,9 @@ public class Importer {
     if(host.equals("imdb.com")||host.endsWith(".imdb.com"))imgs.imdb=resolved.split("\\?")[0];
    }
   }catch(Exception ignored){}
+  String fallback=ShareImport.fallback(resolved,raw);
+  if(fallback.isEmpty())fallback=ShareImport.fallback(link,raw);
+  if(fallback.isEmpty()&&!m.title.isEmpty())fallback=ShareImport.fallback("",m.title);
   if(!verified)m.title=MovieTitle.clean(m.title,resolved,d==null?"":MovieTitle.siteName(d));
   // Search terms are hints only. Resolve a catalog name before starting artwork or saving.
   if(!m.title.isEmpty()&&!Thread.currentThread().isInterrupted()&&(!verified||detailsOf(m).needsMore()))try{
@@ -168,7 +188,8 @@ public class Importer {
     if(MovieDetails.hasDescription(match.overview))m.description=match.overview;
    }
   }catch(Exception ignored){}
-  if(!verified){m.title="";return m;}
+  // A missing catalog response must not erase a usable shared title.
+  if(!verified)m.title=fallback;
   m.imdbUrl=imgs.imdb;
   // Metadata recovery takes place in the same background lookup for every
   // share origin. The initial page provides identity and any reliable data

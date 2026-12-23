@@ -96,6 +96,18 @@ public final class ShareImport {
   }
   return "";
  }
+ /** Offline fallback only. Never turn a descriptive question or a browser label into a ticket. */
+ public static String fallback(String link,String raw){
+  String name=title(link,raw);
+  String caption=candidate(raw,link);
+  if(!searchQuery(target(link)).isEmpty()&&!caption.isEmpty()&&
+     (!MovieTitle.year(caption(raw),link,"").isEmpty()||caption(raw).matches("(?is).*\\s[-–|]\\s*(IMDb|Rotten Tomatoes|Letterboxd)\\s*$"))){
+   name=displayCase(caption);
+  }
+  if(name.matches("(?i)^(?:google(?: search)?|search results|share|check out|untitled|sign in|just a moment|access denied|loading|shared link|https?[:/].*)$"))return "";
+  if(name.matches("(?i)^(?:(?:a |the )?(?:movie|film) (?:about|with|where|that|starring)|what (?:is|was) (?:the|that) (?:film|movie)|movies? like|how (?:can|do) i watch)\\b.*"))return "";
+  return name;
+ }
  private static String slugTitle(String link){
   // URL-only shares from recognizable film sites still have a useful
   // identity if the HTTP request is blocked or the site requires sign-in.
@@ -147,6 +159,7 @@ public final class ShareImport {
  public static String combine(String text,String subject){
   String raw=text==null?"":text.trim(),heading=subject==null?"":subject.trim();
   if(heading.isEmpty()||raw.contains(heading))return raw;
+  if(!caption(raw).isEmpty()&&heading.matches("(?is).*(?:Google Search|Search Results|DuckDuckGo|Bing Search)\\s*$"))return raw;
   return raw.isEmpty()?heading:heading+"\n"+raw;
  }
 }

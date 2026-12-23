@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
   pendingReminderId=state==null?"":state.getString("pendingReminderId","");metadataFollowId=state==null?"":state.getString("metadataFollowId","");lastExactPermission=MovieReminders.exactAllowed(this);scheduleCleanup();
   if(state!=null&&state.containsKey("receiptId")){Movie saved=savedById(state.getString("receiptId",""));if(saved!=null){receiptScroll=state.getInt("receiptScroll",0);renderReceipt(saved);return;}}
   if(state!=null&&state.containsKey("draft"))try{returnReceiptId=state.getString("returnReceiptId","");draft=new Movie(new JSONObject(state.getString("draft")));day=LocalDate.parse(state.getString("day"));if(day.isBefore(LocalDate.now()))day=LocalDate.now();location=state.getString("location",LocationChoices.first(locations));selectedMinute=state.getInt("minute",-1);showPm=state.getBoolean("showPm",Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now()));counts=state.getIntArray("counts");if(counts==null)counts=new int[]{0,0,0};showScroll=state.getInt("scroll",0);pendingImage=state.getString("pendingImage","poster");requestArtwork(draft,false);if("tickets".equals(state.getString("stage"))&&selectedMinute>=0)tickets();else showtimes();handleIntent(getIntent());return;}catch(Exception ignored){}
-  String pending=prefs.getString("pendingImport","");if(!pending.isEmpty()){importMovie(pending);return;}home();handleIntent(getIntent());
+  String pending=prefs.getString("pendingImport","");if(!pending.isEmpty()&&!Intent.ACTION_SEND.equals(getIntent().getAction())&&!Intent.ACTION_SEND_MULTIPLE.equals(getIntent().getAction())){importMovie(pending);return;}home();handleIntent(getIntent());
  }
  @Override protected void onResume(){super.onResume();foreground=true;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.post(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);clockHandler.postDelayed(clockRefresh,1000);
   boolean exact=MovieReminders.exactAllowed(this);boolean unchanged=exact==lastExactPermission;lastExactPermission=exact;pool.submit(()->MovieReminders.rebuild(getApplicationContext(),unchanged));
@@ -626,22 +626,25 @@ public class MainActivity extends Activity {
   if(importJob!=null)importJob.cancel(true);cancelAbandonedDraft();clearDraft();int token=++importToken;draft=null;returnReceiptId="";prefs.edit().putString("pendingImport",raw).apply();start("import");titleBar("Import movie",()->{importToken++;if(importJob!=null)importJob.cancel(true);home();});
   LinearLayout middle=vertical();middle.setGravity(Gravity.CENTER);pad(middle,24,24,24,24);root.addView(middle,new LinearLayout.LayoutParams(-1,0,1));ProgressBar pb=new ProgressBar(this);pb.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));middle.addView(pb,new LinearLayout.LayoutParams(dp(44),dp(44)));space(middle,24);
   String guess=Importer.queryTitle(Importer.findUrl(raw),raw);TextView t=text(guess.isEmpty()?"Finding movie information…":guess,25,WHITE,true);t.setGravity(Gravity.CENTER);add(middle,t);space(middle,8);TextView detail=text("Finding movie information, poster and a cover photo.",15,MUTED,false);detail.setGravity(Gravity.CENTER);add(middle,detail);space(middle,22);
-  add(middle,button("Enter movie information manually",false,()->{importToken++;if(importJob!=null)importJob.cancel(true);Movie manual=new Movie();manual.id=UUID.randomUUID().toString();manual.title="";manual.link=Importer.findUrl(raw);if(!NetworkSafety.syntax(manual.link))manual.link="";initDraft(manual);editMovie();}));
-  importJob=pool.submit(()->{Movie m;try{m=new Importer(this).run(raw);}catch(Throwable e){m=new Movie();m.id=UUID.randomUUID().toString();m.link=Importer.findUrl(raw);}Movie result=m;runOnUiThread(()->{if(token!=importToken||isFinishing()||isDestroyed())return;if(result.title.isEmpty()){resolveSharedTitle(raw);return;}initDraft(result);});});
+  Movie local=Importer.sharedDraft(raw);
+  add(middle,button("Enter movie information manually",false,()->{
+   importToken++;if(importJob!=null)importJob.cancel(true);initDraft(local);editMovie();
+  }));
+  importJob=pool.submit(()->{
+   Movie fetched;
+   try{fetched=new Importer(this).run(raw);}catch(Exception | LinkageError e){fetched=local;}
+   Movie result=fetched.title.isEmpty()?local:fetched;
+   runOnUiThread(()->finishImport(token,result));
+  });
+  // Keep slow websites from blocking showtimes. initDraft starts background lookups.
+  if(!local.title.isEmpty())clockHandler.postDelayed(()->finishImport(token,local),3500);
  }
- private void resolveSharedTitle(String raw){
-  LinearLayout box=vertical();pad(box,22,12,22,8);
-  add(box,text("Couldn’t verify this movie. Enter its title and optional release year to search again.",15,MUTED,false));
-  space(box,10);EditText input=editField("Movie title (year)","",false);add(box,input);
-  new AlertDialog.Builder(this).setTitle("Find your movie").setView(box)
-   .setPositiveButton("Search",(dialog,which)->{
-    String term=input.getText().toString().trim();
-    if(term.isEmpty())importMovie(raw);else importMovie(term);
-   }).setNeutralButton("Enter manually",(dialog,which)->{
-    Movie manual=new Movie();manual.id=UUID.randomUUID().toString();
-    manual.title=MovieTitle.clean(input.getText().toString(),"");initDraft(manual);editMovie();
-   }).setNegativeButton("Cancel",(dialog,which)->{clearDraft();home();})
-   .setOnCancelListener(dialog->{clearDraft();home();}).show();
+ private void finishImport(int token,Movie result){
+  if(token!=importToken||isFinishing()||isDestroyed()||!"import".equals(stage))return;
+  importToken++;
+  if(importJob!=null)importJob.cancel(true);
+  initDraft(result);
+  if(result.title.isEmpty())editMovie();
  }
  private String dayLabel(LocalDate d){return (d.equals(LocalDate.now())?"Today, ":d.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT,Locale.US)+", ")+d.format(DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US));}
  private void changeDate(){
