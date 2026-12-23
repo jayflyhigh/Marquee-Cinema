@@ -157,11 +157,28 @@ public class MainActivity extends Activity {
   LinearLayout sub=horizontal();pad(sub,22,0,22,14);sub.addView(text(activeGenre.equals(ALL)?"All movies":activeGenre,14,MUTED,false),new LinearLayout.LayoutParams(0,-2,1));sub.addView(text(movies.size()+" saved",13,MUTED,false));add(root,sub);
   FrameLayout frame=new FrameLayout(this);root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));ArrayList<Movie> filtered=new ArrayList<>();for(Movie m:movies)if(visible(m))filtered.add(m);
   if(movies.isEmpty()){
-   LinearLayout empty=vertical();empty.setGravity(Gravity.CENTER);pad(empty,30,26,30,92);frame.addView(empty,new FrameLayout.LayoutParams(-1,-1));
-   LinearLayout circle=vertical();circle.setGravity(Gravity.CENTER);circle.setBackground(shape(PANEL2,28,LINE));circle.addView(ticketIcon(ACCENT),new LinearLayout.LayoutParams(dp(62),dp(50)));empty.addView(circle,new LinearLayout.LayoutParams(dp(100),dp(100)));
-   space(empty,22);TextView title=text("Your cinema is empty",24,WHITE,true);title.setGravity(Gravity.CENTER);add(empty,title);
-   space(empty,14);TextView directions=text("Search for a movie on Google in any browser. Tap Share, choose Marquee Cinema, then pick a showtime and save your free tickets.",16,MUTED,false);directions.setGravity(Gravity.CENTER);directions.setLineSpacing(dp(4),1);add(empty,directions);
-   space(empty,24);add(empty,button("Search Google",true,()->openLink("https://www.google.com/search?q=movies")));
+   LinearLayout empty=vertical();empty.setGravity(Gravity.CENTER);pad(empty,24,24,24,92);
+   ScrollView guide=scroller(empty);guide.setFillViewport(true);
+   frame.addView(guide,new FrameLayout.LayoutParams(-1,-1));
+   LinearLayout circle=vertical();circle.setGravity(Gravity.CENTER);circle.setBackground(shape(PANEL2,24,LINE));
+   circle.addView(ticketIcon(ACCENT),new LinearLayout.LayoutParams(dp(48),dp(40)));
+   empty.addView(circle,new LinearLayout.LayoutParams(dp(76),dp(76)));
+   space(empty,16);TextView title=text("Add your first movie",24,WHITE,true);title.setGravity(Gravity.CENTER);add(empty,title);
+   String[] steps={
+    "Search Google for a movie or open its page in your browser.",
+    "Tap Share on the Google result or in your browser’s menu. Choose Marquee Cinema.",
+    "Check the movie details, choose a location and date, then pick a future showtime or tap Custom.",
+    "Select at least one ticket, then tap Save. On the home screen, tap the ticket to see your receipt."
+   };
+   for(int i=0;i<steps.length;i++){
+    space(empty,14);
+    LinearLayout row=horizontal();row.setGravity(Gravity.TOP);add(empty,row);
+    TextView number=text((i+1)+".",16,ACCENT,true);pad(number,0,0,10,0);
+    row.addView(number,new LinearLayout.LayoutParams(-2,-2));
+    TextView step=text(steps[i],16,MUTED,false);step.setLineSpacing(dp(3),1);
+    row.addView(step,new LinearLayout.LayoutParams(0,-2,1));
+   }
+   space(empty,22);add(empty,button("Search Google",true,()->openLink("https://www.google.com/")));
   }else if(filtered.isEmpty()){
    LinearLayout empty=vertical();empty.setGravity(Gravity.CENTER);pad(empty,22,12,22,85);frame.addView(empty,new FrameLayout.LayoutParams(-1,-1));TextView t=text("No movies in this genre",22,WHITE,true);t.setGravity(Gravity.CENTER);add(empty,t);space(empty,12);add(empty,button("Show all movies",false,()->{activeGenre=ALL;persist();home();}));
   }else{
