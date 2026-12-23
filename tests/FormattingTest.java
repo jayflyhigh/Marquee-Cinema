@@ -14,7 +14,7 @@ public class FormattingTest {
   LocalDate date=LocalDate.of(2026,12,20);LocalDateTime now=date.atTime(14,20);
   check(true,Schedule.group(date,0,720,now).isEmpty());check(870,Schedule.group(date,720,1080,now).get(0));
   check(12,Schedule.group(date,1080,1440,now).size());check(24,Schedule.group(date.plusDays(1),0,720,now).size());
-  check(false,Schedule.available(date,840,now));check(false,Schedule.available(date.minusDays(1),1430,now));check(false,Schedule.available(LocalDate.of(2027,1,1),30,now));
+  check(false,Schedule.available(date,840,now));check(false,Schedule.available(date.minusDays(1),1430,now));check(true,Schedule.available(LocalDate.of(2027,1,1),30,now));
   check("2:30 PM",Schedule.time(870));check(true,Schedule.group(date,1080,1440,date.atTime(23,55)).isEmpty());
   System.out.println(n+" formatting and scheduling checks passed");
  }

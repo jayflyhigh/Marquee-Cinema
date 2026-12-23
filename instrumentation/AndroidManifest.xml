@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.jayflyhigh.marquee.cinema.test">
+ <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
+ <application android:label="Marquee regression tests"/>
+ <instrumentation android:name=".V32Instrumentation" android:targetPackage="com.jayflyhigh.marquee.cinema" android:label="Marquee v3.2 device regression tests"/>
+</manifest>
