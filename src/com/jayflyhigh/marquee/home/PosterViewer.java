@@ -1,59 +1,291 @@
 package com.jayflyhigh.marquee.home;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Dialog;
-import android.graphics.Color;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Matrix;
+import android.graphics.RectF;
 import android.graphics.drawable.ColorDrawable;
-import android.view.*;
-import android.widget.*;
+import android.graphics.drawable.Drawable;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 
-/** Full-screen poster overlay, with an actual transition from the clicked thumbnail. */
+/** A fixed viewport: gestures move only the poster matrix, never the touch surface. */
 final class PosterViewer {
- static void show(MainActivity activity,View origin,Movie movie,PosterImageLoader loader){
-  Dialog dialog=new Dialog(activity,android.R.style.Theme_Material_NoActionBar);
-  dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-  FrameLayout backdrop=new FrameLayout(activity);backdrop.setBackgroundColor(0xee08090b);
-  ImageView image=new ImageView(activity);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-  image.setContentDescription(movie.title+" poster. Pinch to zoom, swipe down to close.");
-  int size=activity.getResources().getDisplayMetrics().widthPixels;
-  FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER);
-  int margin=Math.round(20*activity.getResources().getDisplayMetrics().density);lp.setMargins(margin,margin,margin,margin);
-  backdrop.addView(image,lp);dialog.setContentView(backdrop);
-  loader.load(image,movie.poster,Math.max(size,1080),Math.max(size*3/2,1600));
-  int[] from=new int[2];origin.getLocationOnScreen(from);
-  final float[] start={0,0,1,1},zoom={1},down={0,0},last={0,0};final boolean[] closing={false};
-  Runnable close=()->{if(closing[0])return;closing[0]=true;image.animate().scaleX(start[2]).scaleY(start[3]).translationX(start[0]).translationY(start[1]).alpha(.8f).setDuration(220).withEndAction(dialog::dismiss).start();backdrop.animate().alpha(0).setDuration(220).start();};
-  dialog.setOnKeyListener((d,key,event)->{if(key==KeyEvent.KEYCODE_BACK&&event.getAction()==KeyEvent.ACTION_UP){close.run();return true;}return key==KeyEvent.KEYCODE_BACK;});
-  backdrop.setOnClickListener(v->close.run());
-  ScaleGestureDetector scale=new ScaleGestureDetector(activity,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
-   @Override public boolean onScale(ScaleGestureDetector d){zoom[0]=Math.max(1,Math.min(4,zoom[0]*d.getScaleFactor()));image.setScaleX(zoom[0]);image.setScaleY(zoom[0]);if(zoom[0]==1){image.setTranslationX(0);image.setTranslationY(0);}return true;}
-  });
-  image.setOnTouchListener((v,e)->{
-   scale.onTouchEvent(e);
-   switch(e.getActionMasked()){
-    case MotionEvent.ACTION_DOWN:down[0]=last[0]=e.getRawX();down[1]=last[1]=e.getRawY();return true;
-    case MotionEvent.ACTION_MOVE:
-     if(!scale.isInProgress()&&e.getPointerCount()==1){
-      if(zoom[0]>1){float maxX=image.getWidth()*(zoom[0]-1)/2,maxY=image.getHeight()*(zoom[0]-1)/2;image.setTranslationX(Math.max(-maxX,Math.min(maxX,image.getTranslationX()+e.getRawX()-last[0])));image.setTranslationY(Math.max(-maxY,Math.min(maxY,image.getTranslationY()+e.getRawY()-last[1])));}
-      else image.setTranslationY(Math.max(0,e.getRawY()-down[1]));
-      last[0]=e.getRawX();last[1]=e.getRawY();
-     }return true;
-    case MotionEvent.ACTION_UP:
-     if(zoom[0]==1){float dy=e.getRawY()-down[1],dx=e.getRawX()-down[0];if(dy>120){close.run();return true;}
-      if(Math.abs(dy)<12&&Math.abs(dx)<12&&image.getDrawable()!=null){
-       android.graphics.Rect bounds=image.getDrawable().getBounds();android.graphics.RectF r=new android.graphics.RectF(bounds);image.getImageMatrix().mapRect(r);if(!r.contains(e.getX(),e.getY()))close.run();
-      }image.animate().translationY(0).setDuration(160).start();}
-     return true;
-    default:return true;
-   }
-  });
-  dialog.show();dialog.getWindow().setLayout(-1,-1);
-  image.post(()->{if(!dialog.isShowing())return;int[] to=new int[2];image.getLocationOnScreen(to);
-   start[0]=from[0]+origin.getWidth()/2f-to[0]-image.getWidth()/2f;start[1]=from[1]+origin.getHeight()/2f-to[1]-image.getHeight()/2f;
-   start[2]=Math.max(.05f,(float)origin.getWidth()/image.getWidth());start[3]=Math.max(.05f,(float)origin.getHeight()/image.getHeight());
-   // Scale uniformly to avoid distortion during the transition.
-   start[2]=start[3]=Math.min(start[2],start[3]);
-   image.setTranslationX(start[0]);image.setTranslationY(start[1]);image.setScaleX(start[2]);image.setScaleY(start[3]);backdrop.setAlpha(0);
-   backdrop.animate().alpha(1).setDuration(230).start();image.animate().translationX(0).translationY(0).scaleX(1).scaleY(1).setDuration(270).start();
-  });
- }
+    static void show(MainActivity activity, View origin, Movie movie, PosterImageLoader loader) {
+        Dialog dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar);
+        dialog.getWindow().setBackgroundDrawable(new ColorDrawable(0));
+        FrameLayout backdrop = new FrameLayout(activity);
+        ColorDrawable shade = new ColorDrawable(0xff08090b);
+        shade.setAlpha(0);
+        backdrop.setBackground(shade);
+
+        int[] location = new int[2];
+        origin.getLocationOnScreen(location);
+        RectF thumbnail = new RectF(location[0], location[1],
+                location[0] + origin.getWidth(), location[1] + origin.getHeight());
+        ZoomPoster image = new ZoomPoster(activity, dialog, shade, thumbnail);
+        image.setContentDescription(movie.title + " poster. Pinch to zoom, swipe down to close.");
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER);
+        int margin = Math.round(20 * activity.getResources().getDisplayMetrics().density);
+        lp.setMargins(margin, margin, margin, margin);
+        backdrop.addView(image, lp);
+        dialog.setContentView(backdrop);
+        backdrop.setOnClickListener(v -> image.close());
+        dialog.setOnKeyListener((d, key, event) -> {
+            if (key != KeyEvent.KEYCODE_BACK) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP) image.close();
+            return true;
+        });
+        dialog.setOnDismissListener(d -> image.dispose());
+
+        dialog.show();
+        dialog.getWindow().setLayout(-1, -1);
+        image.animateTo(0, 0, 0, 238, 180, false);
+        int size = activity.getResources().getDisplayMetrics().widthPixels;
+        loader.load(image, movie.poster, Math.max(size, 1080), Math.max(size * 3 / 2, 1600));
+    }
+
+    private static final class ZoomPoster extends ImageView {
+        private final Dialog dialog;
+        private final ColorDrawable shade;
+        private final RectF thumbnail;
+        private final PosterZoomGeometry geometry = new PosterZoomGeometry();
+        private final Matrix matrix = new Matrix();
+        private final int touchSlop;
+        private final float dismissDistance;
+        private final int[] screenLocation = new int[2];
+
+        private ValueAnimator animation;
+        private boolean ready, entered, closing, multiple, moved;
+        private int first = -1, second = -1;
+        private float lastX, lastY, lastSpan, downX, downY, swipe;
+        private float displayedScale, displayedX, displayedY;
+
+        ZoomPoster(Context context, Dialog dialog, ColorDrawable shade, RectF thumbnail) {
+            super(context);
+            this.dialog = dialog;
+            this.shade = shade;
+            this.thumbnail = thumbnail;
+            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+            dismissDistance = 100f * getResources().getDisplayMetrics().density;
+            setScaleType(ScaleType.MATRIX);
+        }
+
+        @Override public void setImageBitmap(Bitmap bitmap) {
+            super.setImageBitmap(bitmap);
+            prepare();
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            prepare();
+        }
+
+        private void prepare() {
+            Drawable drawable = getDrawable();
+            if (geometry == null || drawable == null || getWidth() <= 0 || getHeight() <= 0
+                    || drawable.getIntrinsicWidth() <= 0 || drawable.getIntrinsicHeight() <= 0
+                    || closing) return;
+            cancelAnimation();
+            geometry.fit(getWidth(), getHeight(), drawable.getIntrinsicWidth(), drawable.getIntrinsicHeight());
+            ready = true;
+            swipe = 0;
+            if (!entered && first == -1) {
+                entered = true;
+                getLocationOnScreen(screenLocation);
+                float scale = thumbnailScale();
+                render(scale, thumbnailX(scale), thumbnailY(scale));
+                animateTo(geometry.scale(), geometry.left, geometry.top, 238, 240, false);
+            } else {
+                entered = true;
+                renderGeometry();
+            }
+        }
+
+        private float thumbnailScale() {
+            return Math.max(.001f, Math.min(thumbnail.width() / geometry.imageWidth,
+                    thumbnail.height() / geometry.imageHeight));
+        }
+        private float thumbnailX(float scale) {
+            return thumbnail.centerX() - screenLocation[0] - geometry.imageWidth * scale / 2f;
+        }
+        private float thumbnailY(float scale) {
+            return thumbnail.centerY() - screenLocation[1] - geometry.imageHeight * scale / 2f;
+        }
+
+        private void render(float scale, float x, float y) {
+            displayedScale = scale;
+            displayedX = x;
+            displayedY = y;
+            matrix.setScale(scale, scale);
+            matrix.postTranslate(x, y);
+            setImageMatrix(matrix);
+        }
+
+        private void renderGeometry() {
+            render(geometry.scale(), geometry.left, geometry.top + swipe);
+            shade.setAlpha(Math.round(238 * (1f - Math.min(.5f, swipe / Math.max(1f, getHeight())))));
+        }
+
+        private void cancelAnimation() {
+            if (animation == null) return;
+            animation.removeAllListeners();
+            animation.removeAllUpdateListeners();
+            animation.cancel();
+            animation = null;
+        }
+
+        private void animateTo(float scale, float x, float y, int alpha, long duration, boolean dismiss) {
+            cancelAnimation();
+            final float startScale = displayedScale, startX = displayedX, startY = displayedY;
+            final int startAlpha = shade.getAlpha();
+            animation = ValueAnimator.ofFloat(0f, 1f);
+            animation.setDuration(duration);
+            animation.setInterpolator(new DecelerateInterpolator());
+            animation.addUpdateListener(a -> {
+                float f = (float) a.getAnimatedValue();
+                if (ready) render(startScale + (scale - startScale) * f,
+                        startX + (x - startX) * f, startY + (y - startY) * f);
+                shade.setAlpha(Math.round(startAlpha + (alpha - startAlpha) * f));
+            });
+            animation.addListener(new AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(Animator a) {
+                    animation = null;
+                    if (dismiss) dialog.dismiss();
+                }
+            });
+            animation.start();
+        }
+
+        private void close() {
+            if (closing) return;
+            closing = true;
+            if (ready) {
+                getLocationOnScreen(screenLocation);
+                float scale = thumbnailScale();
+                animateTo(scale, thumbnailX(scale), thumbnailY(scale), 0, 210, true);
+            } else {
+                animateTo(0, 0, 0, 0, 150, true);
+            }
+        }
+
+        private void dispose() {
+            closing = true;
+            cancelAnimation();
+            // Invalidate any in-flight loader callback after the dialog closes.
+            setTag(null);
+        }
+
+        // Pick surviving pointer IDs and rebase every time the pointer count changes.
+        // In particular, lifting either pinch finger cannot create a stale pan delta.
+        private void rebase(MotionEvent e, int excluded) {
+            first = second = -1;
+            int a = -1, b = -1;
+            for (int i = 0; i < e.getPointerCount(); i++) {
+                if (i == excluded) continue;
+                if (a < 0) { a = i; first = e.getPointerId(i); }
+                else { b = i; second = e.getPointerId(i); break; }
+            }
+            if (a < 0) return;
+            lastX = e.getX(a);
+            lastY = e.getY(a);
+            if (b >= 0) {
+                lastX = (lastX + e.getX(b)) / 2f;
+                lastY = (lastY + e.getY(b)) / 2f;
+                lastSpan = span(e, a, b);
+            }
+        }
+
+        private static float span(MotionEvent e, int a, int b) {
+            return (float) Math.hypot(e.getX(a) - e.getX(b), e.getY(a) - e.getY(b));
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (closing) return true;
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                if (ready) {
+                    cancelAnimation();
+                    swipe = 0;
+                    renderGeometry();
+                }
+                multiple = moved = false;
+                rebase(e, -1);
+                downX = lastX;
+                downY = lastY;
+                return true;
+            }
+            if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) {
+                multiple = moved = true;
+                swipe = 0;
+                if (ready) renderGeometry();
+                rebase(e, action == MotionEvent.ACTION_POINTER_UP ? e.getActionIndex() : -1);
+                return true;
+            }
+            if (action == MotionEvent.ACTION_MOVE && ready) {
+                int a = e.findPointerIndex(first), b = e.findPointerIndex(second);
+                if (a < 0) { rebase(e, -1); return true; }
+                if (b >= 0 && b != a) {
+                    float x = (e.getX(a) + e.getX(b)) / 2f;
+                    float y = (e.getY(a) + e.getY(b)) / 2f;
+                    float currentSpan = span(e, a, b);
+                    if (lastSpan > 1f && currentSpan > 1f)
+                        geometry.pinch(currentSpan / lastSpan, lastX, lastY, x, y);
+                    lastX = x;
+                    lastY = y;
+                    lastSpan = currentSpan;
+                    renderGeometry();
+                } else {
+                    float x = e.getX(a), y = e.getY(a);
+                    float dx = x - downX, dy = y - downY;
+                    if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) moved = true;
+                    if (geometry.zoom > 1f) {
+                        geometry.pan(x - lastX, y - lastY);
+                        renderGeometry();
+                    } else if (!multiple && moved) {
+                        swipe = dy > 0 && dy > Math.abs(dx) ? dy : 0f;
+                        renderGeometry();
+                    }
+                    lastX = x;
+                    lastY = y;
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (action == MotionEvent.ACTION_UP && !multiple) {
+                    if (ready && geometry.zoom == 1f && swipe > dismissDistance) {
+                        close();
+                        return true;
+                    }
+                    if (!moved && (!ready || !geometry.contains(e.getX(), e.getY()))) {
+                        performClick();
+                        close();
+                        return true;
+                    }
+                }
+                if (ready && swipe != 0f) {
+                    swipe = 0;
+                    animateTo(geometry.scale(), geometry.left, geometry.top, 238, 150, false);
+                }
+                first = second = -1;
+                return true;
+            }
+            return true;
+        }
+
+        @Override public boolean performClick() {
+            super.performClick();
+            return true;
+        }
+    }
 }

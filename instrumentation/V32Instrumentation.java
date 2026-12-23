@@ -24,6 +24,7 @@ public final class V32Instrumentation extends Instrumentation {
    Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(context.getPackageName(),"com.jayflyhigh.marquee.home.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
    activity=startActivitySync(intent);idle();
    check(stage().equals("home"),"launch Movies");
+   posterGestures();
    ListView list=(ListView)field(activity,"homeListView");check(list!=null&&list.getAdapter().getCount()==120&&list.getChildCount()<120,"home list virtualized");
    clickDescription("Expand Fixture 0 poster");idle();check(stage().equals("home"),"poster does not open receipt");
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);idle();
@@ -67,6 +68,47 @@ public final class V32Instrumentation extends Instrumentation {
   JSONArray films=new JSONArray();for(int i=0;i<120;i++)films.put(new JSONObject().put("id","fixture-"+i).put("title","Fixture "+i).put("date",LocalDate.now().plusDays(1).toString()).put("minute",900).put("description","A fictional film created as a stable automated cinema test fixture.").put("duration","90 MIN").put("rating","PG").put("release","Jan 1, 2025").put("genre","Drama").put("location","Living Room").put("tickets",new JSONArray("[1,0,0]")).put("poster",file.getAbsolutePath()).put("cover",file.getAbsolutePath()).put("posterOrigin","manual").put("coverOrigin","manual").put("reminderEnabled",false));
   context.getSharedPreferences("marquee",0).edit().clear().putString("movies",films.toString()).putString("filter","Drama").putString("genres","[\"Drama\"]").putString("locations","[\"Living Room\"]").putBoolean("askedNotification",true).commit();
   context.getSharedPreferences("marquee_reminders",0).edit().clear().commit();
+ }
+ /** Exercise the real View with pointer IDs, including lifting the first finger. */
+ private void posterGestures(){
+  main(()->{
+   try{
+    Class<?> type=activity.getClassLoader().loadClass("com.jayflyhigh.marquee.home.PosterViewer$ZoomPoster");
+    Constructor<?> ctor=type.getDeclaredConstructor(Context.class,Dialog.class,android.graphics.drawable.ColorDrawable.class,RectF.class);
+    ctor.setAccessible(true);
+    ImageView poster=(ImageView)ctor.newInstance(activity,new Dialog(activity),new android.graphics.drawable.ColorDrawable(Color.BLACK),new RectF(20,20,100,180));
+    poster.layout(0,0,400,800);
+    Bitmap artwork=Bitmap.createBitmap(400,800,Bitmap.Config.ARGB_8888);
+    artwork.setDensity(Bitmap.DENSITY_NONE);
+    poster.setImageBitmap(artwork);
+    long time=SystemClock.uptimeMillis();
+    gesture(poster,time,MotionEvent.ACTION_DOWN,new int[]{4},new float[]{100,300});
+    gesture(poster,time,MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),new int[]{4,9},new float[]{100,300,200,300});
+    gesture(poster,time,MotionEvent.ACTION_MOVE,new int[]{4,9},new float[]{50,300,250,300});
+    float[] point={150,300};poster.getImageMatrix().mapPoints(point);
+    check(Math.abs(point[0]-150)<1&&Math.abs(point[1]-300)<1,"pinch anchored to finger midpoint");
+    float[] before=new float[9];poster.getImageMatrix().getValues(before);
+    check(Math.abs(before[Matrix.MSCALE_X]-2)<.01f,"two-finger zoom reaches 2x");
+    gesture(poster,time,MotionEvent.ACTION_POINTER_UP,new int[]{4,9},new float[]{50,300,250,300});
+    gesture(poster,time,MotionEvent.ACTION_MOVE,new int[]{9},new float[]{260,310});
+    float[] after=new float[9];poster.getImageMatrix().getValues(after);
+    check(Math.abs(after[Matrix.MTRANS_X]-before[Matrix.MTRANS_X]-10)<1
+      &&Math.abs(after[Matrix.MTRANS_Y]-before[Matrix.MTRANS_Y]-10)<1,"lifting first finger rebases single-finger pan");
+    gesture(poster,time,MotionEvent.ACTION_UP,new int[]{9},new float[]{260,310});
+    check(!(Boolean)field(poster,"closing"),"pinch never accidentally dismisses viewer");
+    invoke(poster,"dispose",new Class<?>[0]);
+   }catch(Exception e){throw new RuntimeException(e);}
+  });
+ }
+ private static void gesture(View view,long time,int action,int[] ids,float[] positions){
+  MotionEvent.PointerProperties[] properties=new MotionEvent.PointerProperties[ids.length];
+  MotionEvent.PointerCoords[] coords=new MotionEvent.PointerCoords[ids.length];
+  for(int i=0;i<ids.length;i++){
+   properties[i]=new MotionEvent.PointerProperties();properties[i].id=ids[i];properties[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
+   coords[i]=new MotionEvent.PointerCoords();coords[i].x=positions[i*2];coords[i].y=positions[i*2+1];coords[i].pressure=1;coords[i].size=1;
+  }
+  MotionEvent event=MotionEvent.obtain(time,SystemClock.uptimeMillis(),action,ids.length,properties,coords,0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+  try{view.onTouchEvent(event);}finally{event.recycle();}
  }
  private JSONArray movies()throws Exception{return new JSONArray(context.getSharedPreferences("marquee",0).getString("movies","[]"));}
  private void check(boolean condition,String label){if(!condition)throw new AssertionError(label);checks++;}

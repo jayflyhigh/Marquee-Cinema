@@ -60,3 +60,6 @@ java -cp build/tests BackNavigationTest
 
 javac -d build/tests src/com/jayflyhigh/marquee/home/{Schedule,ReminderSchedule,ScreeningIdentity,NetworkSafety}.java tests/V32RegressionTest.java
 java -cp build/tests com.jayflyhigh.marquee.home.V32RegressionTest
+
+javac -d build/tests src/com/jayflyhigh/marquee/home/PosterZoomGeometry.java tests/PosterZoomGeometryTest.java
+java -cp build/tests com.jayflyhigh.marquee.home.PosterZoomGeometryTest
