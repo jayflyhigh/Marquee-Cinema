@@ -21,7 +21,20 @@ public final class MovieReminders {
  private static final int NOTIFICATION=100;
  private static final int PI=PendingIntent.FLAG_IMMUTABLE;
  static SharedPreferences state(Context c){return c.getSharedPreferences(STATE,Context.MODE_PRIVATE);}
- public static boolean notificationsAllowed(Context c){return c.getSystemService(NotificationManager.class).areNotificationsEnabled();}
+ public static boolean notificationsAllowed(Context c){return c.getSystemService(NotificationManager.class).areNotificationsEnabled()&&(Build.VERSION.SDK_INT<33||c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED);}
+ private static boolean deliverable(Context c,Movie m){if(!notificationsAllowed(c))return false;NotificationChannel ch=c.getSystemService(NotificationManager.class).getNotificationChannel(channel(c,m));if(ch==null||ch.getImportance()==NotificationManager.IMPORTANCE_NONE)return false;
+  if(Build.VERSION.SDK_INT>=28&&ch.getGroup()!=null){NotificationChannelGroup group=c.getSystemService(NotificationManager.class).getNotificationChannelGroup(ch.getGroup());if(group!=null&&group.isBlocked())return false;}return true;}
+ private static String statusKey(String id){return "status:"+id;}
+ private static final long GRACE=2*60*60*1000L;
+ public static String summary(Context c,Movie m){
+  if(!m.reminderEnabled)return "Off";
+  SharedPreferences st=state(c);String status=st.getString(statusKey(m.id),"");
+  if("delivered".equals(status))return "Delivered";
+  if(!deliverable(c,m))return "Unable to deliver · notifications blocked";
+  if("missed".equals(status))return "Missed showtime";if("blocked".equals(status))return "Unable to schedule or deliver";
+  if(st.getLong(dueKey(m.id),-1)>0)return exactAllowed(c)?"Scheduled":"Scheduled · may arrive late";
+  return "Showtime has passed";
+ }
  public static boolean exactAllowed(Context c){return Build.VERSION.SDK_INT<31||c.getSystemService(AlarmManager.class).canScheduleExactAlarms();}
  public static Uri soundUri(String sound){
   if(SILENT.equals(sound))return null;
@@ -54,43 +67,57 @@ public final class MovieReminders {
   if(old!=null){c.getSystemService(AlarmManager.class).cancel(old);old.cancel();}
   state(c).edit().remove(dueKey(id)).apply();
  }
- public static void remove(Context c,String id){
-  cancelAlarm(c,id);state(c).edit().remove(lastKey(id)).remove(signatureKey(id)).apply();dismiss(c,id);
+ public static synchronized void remove(Context c,String id){
+  cancelAlarm(c,id);state(c).edit().remove(lastKey(id)).remove(signatureKey(id)).remove(statusKey(id)).apply();dismiss(c,id);
  }
  public static void dismiss(Context c,String id){c.getSystemService(NotificationManager.class).cancel(id,NOTIFICATION);}
  public static void schedule(Context c,Movie m){schedule(c,m,false);}
- private static void schedule(Context c,Movie m,boolean preserveOverdue){
+ private static synchronized void schedule(Context c,Movie m,boolean preserveOverdue){
   if(m==null||m.id.isEmpty())return;
   SharedPreferences store=state(c);String sig=signature(m);boolean same=sig.equals(store.getString(signatureKey(m.id),""));
-  long previous=store.getLong(dueKey(m.id),-1L),now=System.currentTimeMillis();
-  // A delayed inexact alarm may already be pending; opening the app must
-  // not discard it. Force rebuild only for explicit schedule/clock changes.
-  if(preserveOverdue&&same&&m.reminderEnabled&&previous>0&&previous<=now&&PendingIntent.getBroadcast(c,0,alarmIntent(c,m.id,0),PI|PendingIntent.FLAG_NO_CREATE)!=null)return;
+  long now=System.currentTimeMillis(),due=ReminderSchedule.at(m.date,m.minute,ZoneId.systemDefault());
+  if(!same)store.edit().putString(signatureKey(m.id),sig).remove(lastKey(m.id)).remove(statusKey(m.id)).apply();
+  if(!m.reminderEnabled){cancelAlarm(c,m.id);store.edit().putString(statusKey(m.id),"disabled").apply();return;}
+  if(same&&store.getLong(lastKey(m.id),-1L)>0){cancelAlarm(c,m.id);return;}
+  if(due<0||due<now-GRACE||(!same&&due<=now)){cancelAlarm(c,m.id);store.edit().putString(statusKey(m.id),"missed").apply();return;}
+  if(due<=now){
+   // Retry a recently missed showtime when permission is restored or the device reboots.
+   store.edit().putLong(dueKey(m.id),due).apply();fire(c,m.id,due);return;
+  }
   cancelAlarm(c,m.id);
-  if(!same)store.edit().putString(signatureKey(m.id),sig).remove(lastKey(m.id)).apply();
-  if(same&&store.getLong(lastKey(m.id),-1L)>0)return;
-  long due=next(m,now);
-  if(due<0)return;
   PendingIntent pi=PendingIntent.getBroadcast(c,0,alarmIntent(c,m.id,due),PI|PendingIntent.FLAG_UPDATE_CURRENT);
-  store.edit().putLong(dueKey(m.id),due).apply();
   AlarmManager alarm=c.getSystemService(AlarmManager.class);
-  try{if(exactAllowed(c)){alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pi);return;}}catch(SecurityException ignored){}
-  // Approximate notification if user has not allowed exact alarms.
-  alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pi);
+  try{
+   if(exactAllowed(c)){
+    Intent open=new Intent(c,MainActivity.class).setAction(OPEN).setData(key("screening",m.id)).putExtra("id",m.id);
+    PendingIntent show=PendingIntent.getActivity(c,0,open,PI|PendingIntent.FLAG_UPDATE_CURRENT);
+    alarm.setAlarmClock(new AlarmManager.AlarmClockInfo(due,show),pi);
+   }
+   else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pi);
+   store.edit().putLong(dueKey(m.id),due).putString(statusKey(m.id),"scheduled").apply();
+  }catch(SecurityException denied){
+   try{alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pi);store.edit().putLong(dueKey(m.id),due).putString(statusKey(m.id),"scheduled").apply();}
+   catch(RuntimeException failure){cancelAlarm(c,m.id);store.edit().putString(statusKey(m.id),"blocked").apply();}
+  }catch(RuntimeException failure){cancelAlarm(c,m.id);store.edit().putString(statusKey(m.id),"blocked").apply();}
  }
- public static void rebuild(Context c,boolean preserveOverdue){
+ public static synchronized void rebuild(Context c,boolean preserveOverdue){
   Set<String> ids=new HashSet<>();
   for(Movie m:movies(c)){ids.add(m.id);schedule(c,m,preserveOverdue);}
-  for(String k:state(c).getAll().keySet())if(k.startsWith("due:")&&!ids.contains(k.substring(4)))remove(c,k.substring(4));
+  for(String k:state(c).getAll().keySet())if(k.startsWith("signature:")&&!ids.contains(k.substring(10)))remove(c,k.substring(10));
  }
- static void fire(Context c,String id,long due){
+ static synchronized void fire(Context c,String id,long due){
   SharedPreferences st=state(c);Movie m=find(c,id);
-  if(m==null||!m.reminderEnabled||due<=0||st.getLong(dueKey(id),-1L)!=due||!signature(m).equals(st.getString(signatureKey(id),"")))return;
-  if(due>System.currentTimeMillis()+1000){schedule(c,m);return;}
-  // Consume this one-time showtime even if notifications are disabled.
-  // Reopening the app cannot schedule or deliver it twice.
-  st.edit().putLong(lastKey(id),due).remove(dueKey(id)).apply();
-  if(notificationsAllowed(c))try{notifyMovie(c,m,due);}catch(Exception ignored){}
+  if(m==null||!m.reminderEnabled||due<=0||st.getLong(dueKey(id),-1L)!=due||!signature(m).equals(st.getString(signatureKey(id),""))||st.getLong(lastKey(id),-1)>0)return;
+  long now=System.currentTimeMillis();
+  if(due>now+1000){schedule(c,m);return;}
+  if(now-due>GRACE){cancelAlarm(c,id);st.edit().putString(statusKey(id),"missed").apply();return;}
+  if(!deliverable(c,m)){cancelAlarm(c,id);st.edit().putString(statusKey(id),"blocked").apply();return;}
+  try{
+   notifyMovie(c,m,due);
+   // Record only a successfully posted notification. A stable notification tag
+   // replaces a previous post if a process dies before persisting this state.
+   st.edit().putLong(lastKey(id),due).putString(statusKey(id),"delivered").commit();
+  }catch(RuntimeException denied){st.edit().putString(statusKey(id),"blocked").apply();}
   cancelAlarm(c,id);
  }
  private static String channel(Context c,Movie m){
@@ -117,7 +144,7 @@ public final class MovieReminders {
   Notification.Builder b=new Notification.Builder(c,channel(c,m)).setSmallIcon(com.jayflyhigh.marquee.cinema.R.drawable.ic_reminder)
     .setContentTitle("Showtime: "+m.title).setContentText(detail).setStyle(new Notification.BigTextStyle().bigText(detail))
     .setCategory(Notification.CATEGORY_ALARM).setWhen(due).setShowWhen(true).setAutoCancel(true).setContentIntent(click)
-    .setVisibility(Notification.VISIBILITY_PRIVATE).setColor(0xff9fe4d6).addAction(new Notification.Action.Builder(null,"Dismiss",stopPi).build());
+    .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).setColor(0xff9fe4d6).addAction(new Notification.Action.Builder(null,"Dismiss",stopPi).build());
   Notification note=b.build();
   if(m.reminderLoop&&soundUri(m.reminderSound)!=null)note.flags|=Notification.FLAG_INSISTENT;
   c.getSystemService(NotificationManager.class).notify(m.id,NOTIFICATION,note);

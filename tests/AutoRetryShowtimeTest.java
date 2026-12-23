@@ -22,7 +22,7 @@ public class AutoRetryShowtimeTest {
   check(Schedule.period(d,true,d.atTime(11,20)).size()==24,"PM stays full before noon");
   check(Schedule.period(d,true,d.atTime(23,31)).isEmpty(),"After final showtime today, no time offered");
   check(Schedule.period(d.minusDays(1),true,now).isEmpty(),"Past dates unavailable");
-  check(Schedule.period(LocalDate.of(2027,1,1),false,now).isEmpty(),"Current year limit unchanged");
+  check(Schedule.period(LocalDate.of(2027,1,1),false,now).size()==24,"Future year available");
   check(Schedule.preferredPeriod(d,-1,now),"Default to PM when all AM times passed");
   check(!Schedule.preferredPeriod(future,-1,now),"Default to AM for unrestricted dates");
   check(Schedule.preferredPeriod(future,900,now)&&!Schedule.preferredPeriod(future,60,now),"Saved showtime selects its own period");

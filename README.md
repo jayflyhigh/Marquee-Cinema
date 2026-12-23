@@ -2,29 +2,50 @@
 
 Marquee Cinema is a native Android home-cinema planner. Share a movie from a browser, import movie information and artwork, select a location and showtime, save free tickets, and receive a showtime reminder.
 
-**Current version:** 3.1 (version code 22)  
-**Android:** 8.0 (API 26) or newer  
+**Current version:** 3.2 (version code 23)
+**Android:** 8.0 (API 26) or newer · target API 36
 **Package:** `com.jayflyhigh.marquee.cinema`  
+
+## v3.2 — Stability, performance and user experience
+
+### Changelog
+
+- **Reliable reminders:** distinct screening IDs, unique alarms/notification tags, exact AlarmClock scheduling when permitted, approximate fallback otherwise, and reconciliation at launch/resume, reboot, package update, clock/timezone change and exact-alarm permission grant. Permission/channel failures are not marked delivered. Newly discovered past screenings are not replayed; an existing scheduled reminder can be recovered for up to two hours after showtime. Sound choice and repeat-until-dismissed remain available. Android can still delay or suppress notifications under platform/power restrictions.
+- **Movies performance:** native ListView with reusable ticket rows instead of an eagerly constructed scroll hierarchy; display-sized poster decoding on a bounded background executor, a bounded in-memory bitmap cache, and persistent, content-addressed artwork. Existing tickets, paper/ink styling, genre search and room chooser retain their original aesthetic. Artwork callbacks refresh rows without replacing the entire home screen.
+- **Future showtimes:** schedule up to 730 days ahead, including subsequent years and leap days. New showtimes must be in the future. The wall-clock screening date and time follow the device's timezone. Nonexistent spring-forward times are unavailable; ambiguous fall-back times use the earlier offset.
+- **Custom showtimes:** AM / PM / Custom control. The Custom dialog contains an analog Android clock and an explicit keyboard-entry option with hour, minute and AM/PM controls, Cancel and Confirm. Any valid minute advances to tickets; returning to showtimes retains the chosen minute. Receipts and reminders display the exact selected time.
+- **Poster and ticket interactions:** poster tap expands the complete stored poster in a dim full-screen viewer with an animated transition, pinch zoom, panning, outside tap, swipe-down and Back dismissal. Ticket tap opens the receipt. Long press continues to open the movie management menu. Returning to Movies retains the genre and list position.
+- **Independent screenings:** title/year, canonical link and IMDb/TMDB IDs detect likely existing movies. Importing a duplicate asks whether to update an existing screening, create another, or cancel. Different screenings retain their own IDs, ticket counts, locations, times and reminders.
+- **Metadata and artwork:** existing API-free independent lookup workers remain, with a bounded short-lived page cache, conservative identity checks, reuse of saved metadata/artwork on known movie identities, limits on concurrent artwork work and cancellation of abandoned import/draft work. Editing a movie's identity offers a refresh, preserving manual artwork. Descriptions and artwork are optional when saving.
+- **Storage:** new artwork uses immutable SHA-256-derived filenames and atomic writes. Unreferenced artwork and temporary files are eligible for cleanup after a 24-hour grace period, on startup or subsequent writes. Saved screenings and the durable draft are checked before deletion. Legacy artwork paths remain readable.
+- **Draft protection:** imports and selected screening state survive process recreation using saved state and private preferences. Incoming links prompt before replacing an active import; Back prompts before discarding an unfinished screening. Existing movie, genre and location preference keys are unchanged.
+- **Backup and restore:** the Movies menu exports a versioned ZIP through Android's document picker containing movies, screenings, tickets, genres, locations, reminder preferences, and referenced artwork. Restore validates archive entry names, sizes, records and image dimensions, then asks before merging. Existing unchanged IDs are skipped; conflicts are imported separately rather than overwriting.
+- **Compatibility/security:** package name unchanged, version code 23, min API 26 and target API 36. Added system-bar/IME insets, HTTPS/public-host validation, per-redirect validation for direct HTTP requests, file-size and decoded image bounds, WebView resource checks, and pinned jsoup 1.24.1. No API keys, paid services, or signing credentials are committed.
+- **Testing and build:** existing JVM suites retained and updated, new v3.2 scheduling/identity/network regressions, an Android instrumentation suite, and a GitHub Actions workflow that compiles, verifies, uploads a development APK, and runs Android API 35 device tests.
+
+### Validation and release notes
+
+Run `bash test.sh` for the JVM suites. Run `bash build.sh` for the full APK build, APK signing verification and regression tests. An Android SDK 36 build and 500 JVM assertions across 19 suites were verified locally; the Android instrumentation APK also compiles. Device UI/notification tests need an emulator or physical device (the CI device job is included). Verify gesture behavior, exact alarms across OEM power policies, process death, backup/restore of large libraries and API 26–36 before public distribution. DNS checks and redirects are defense in depth, not a guarantee against all DNS-rebinding or WebView-mediated destinations. API-free public-site lookup cannot guarantee complete or correct artwork for every movie.
 
 ## Install
 
-[Download Marquee Cinema v3.1 APK](downloads/Marquee-Home-Cinema-v3.1.apk). The included APK is the original signed v3.1 build.
+The original [v3.1 APK](downloads/Marquee-Home-Cinema-v3.1.apk) is retained as a historical build. v3.2 development APKs are produced by CI or the build script. The development signer is **different from the original APK signer**; Android will not permit a direct in-place upgrade. Do not uninstall a copy containing valuable saved data just to install this build. A release signed with the same original certificate is required for a no-data-loss in-place upgrade.
 
 ## Build from source
 
-Requirements: JDK 17 or newer, Android SDK platform 36, Android build-tools 36.0.0, and Bash. The bundled Jsoup 1.15.3 library is included in `libs/`.
+Requirements: JDK 17 or newer, Android SDK platform 36, Android build-tools 36.0.0, Bash, curl, openssl, and zip. `fetch-deps.sh` downloads the pinned, SHA-256-verified jsoup 1.24.1 dependency from Maven Central.
 
 Set `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) to your installed Android SDK, then run:
 
 ```bash
 bash build.sh
+bash instrumentation/build.sh  # optional: compile device test APK
+bash instrumentation/run.sh    # optional: run on a disposable Android emulator
 ```
 
-The script builds and signs `../Marquee-Home-Cinema-v3.1.apk`, verifies the package, and runs the Java regression tests. The 18 test suites contain 477 checks.
+The build produces `../Marquee-Cinema-v3.2-development.apk`, verifies its signature and alignment, and runs JVM tests. A fresh local development key and randomly generated password are created in ignored files; never publish the key or password. The original private signing key is not part of this repository. The test APK uses the same local development signer.
 
-**Signing:** The original private signing key is deliberately not stored in GitHub. A fresh checkout generates a new local development keystore unless you supply the original private `marquee-dev.jks` separately. APKs signed with a different key cannot update an installed copy of the original app without uninstalling it first. Keep the original key private and backed up.
-
-Movie information and images are retrieved from public web pages, without a movie database API key. Provider availability and page layouts may change. Device-level alarm delivery, notification audio, and UI behavior still require physical Android testing.
+The notes below document earlier releases and inherited feature behavior; v3.2 behavior above supersedes outdated version, date-range, description, and navigation notes.
 
 ## Version history
 
