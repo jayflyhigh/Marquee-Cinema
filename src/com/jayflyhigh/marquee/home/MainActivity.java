@@ -430,7 +430,9 @@ public class MainActivity extends Activity {
    String plain=ReceiptFormat.shareText(current.title,current.date,current.minute,current.location,current.tickets);
    String styled=ReceiptFormat.shareHtml(current.title,current.date,current.minute,current.location,current.tickets);
    String subject=ReceiptFormat.shareSubject(current.title,current.date,current.minute);
-   ReceiptSharing.share(this,paper,poster,current.poster,subject,plain,styled,receiptSharePool,()->"receipt".equals(stage)&&m.id.equals(receiptId),()->{
+   String alarm=current.reminderEnabled?MovieReminders.soundName(this,current.reminderSound)+" · "+(current.reminderLoop?"Repeat sound":"Play once"):"Off";
+   ReceiptImage.Data export=new ReceiptImage.Data(current,alarm);
+   ReceiptSharing.share(this,export,subject,plain,styled,receiptSharePool,()->"receipt".equals(stage)&&m.id.equals(receiptId),()->{
     receiptShareBusy=false;share.setEnabled(true);
     // Metadata can refresh the receipt while the PNG is being written.
     View latest=root.findViewWithTag("receipt-share-button");if(latest!=null)latest.setEnabled(true);
