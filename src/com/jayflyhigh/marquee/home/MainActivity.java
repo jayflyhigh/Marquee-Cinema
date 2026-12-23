@@ -150,7 +150,7 @@ public class MainActivity extends Activity {
  private TextView iconButton(String s,String desc,Runnable a){TextView t=text(s,26,WHITE,false);t.setGravity(Gravity.CENTER);t.setMinWidth(dp(44));t.setMinHeight(dp(44));t.setContentDescription(desc);t.setOnClickListener(v->a.run());t.setFocusable(true);return t;}
  private void refreshHomeRows(){if(homeListView!=null&&homeListView.getAdapter() instanceof BaseAdapter)((BaseAdapter)homeListView.getAdapter()).notifyDataSetChanged();}
  private void rememberHome(){if(homeListView!=null){homePosition=homeListView.getFirstVisiblePosition();View first=homeListView.getChildAt(0);homeOffset=first==null?0:first.getTop()-homeListView.getPaddingTop();prefs.edit().putInt("homePosition",homePosition).putInt("homeOffset",homeOffset).apply();}}
- private void start(String state){if("home".equals(stage)&&homeListView!=null)rememberHome();if(!"home".equals(state)&&genreMenu!=null)genreMenu.dismiss();if(!"artwork".equals(state)&&artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}stage=state;persistDraft();root=vertical();root.setBackgroundColor(BG);FrameLayout container=new FrameLayout(this);if(coverWeb!=null){if(coverWeb.getParent() instanceof ViewGroup)((ViewGroup)coverWeb.getParent()).removeView(coverWeb);container.addView(coverWeb,new FrameLayout.LayoutParams(-1,-1));}container.addView(root,new FrameLayout.LayoutParams(-1,-1));SafeArea.attach(container,root);setContentView(container);
+ private void start(String state){closePanelReader();if("home".equals(stage)&&homeListView!=null)rememberHome();if(!"home".equals(state)&&genreMenu!=null)genreMenu.dismiss();if(!"artwork".equals(state)&&artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}stage=state;persistDraft();root=vertical();root.setBackgroundColor(BG);FrameLayout container=new FrameLayout(this);if(coverWeb!=null){if(coverWeb.getParent() instanceof ViewGroup)((ViewGroup)coverWeb.getParent()).removeView(coverWeb);container.addView(coverWeb,new FrameLayout.LayoutParams(-1,-1));}container.addView(root,new FrameLayout.LayoutParams(-1,-1));SafeArea.attach(container,root);setContentView(container);
   container.requestApplyInsets();if(!"showtimes".equals(state)){showView=null;timeContent=null;}if(!"receipt".equals(state))receiptView=null;if(!"home".equals(state))homeListView=null;}
  private ScrollView scroller(LinearLayout content){ScrollView s=new ScrollView(this);s.setClipToPadding(false);s.setVerticalScrollBarEnabled(false);s.setFillViewport(false);s.addView(content,new ScrollView.LayoutParams(-1,-2));return s;}
  private void titleBar(String title,Runnable back){LinearLayout row=horizontal();pad(row,12,8,16,8);if(back!=null)row.addView(iconButton("‹","Back",back),new LinearLayout.LayoutParams(dp(44),dp(48)));row.addView(text(title,28,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));add(root,row);}
@@ -634,6 +634,87 @@ public class MainActivity extends Activity {
   CharSequence subject=intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT);if(subject==null)subject=intent.getCharSequenceExtra(Intent.EXTRA_TITLE);
   return ShareImport.combine(value.toString(),subject==null?"":subject.toString());
  }
+ // The rendered panel has priority over catalog suggestions for this import only.
+ private PanelReader reader;
+ private void closePanelReader(){
+  PanelReader current=reader;reader=null;
+  if(current!=null)current.close();
+ }
+ private final class PanelReader {
+  final int token;final String raw;final Movie local;
+  WebView web;Runnable fallback;int samples;
+  final Runnable deadline=()->complete(null);
+  final Runnable poll=this::probe;
+  PanelReader(int token,String raw,Movie local){this.token=token;this.raw=raw;this.local=local;}
+  boolean current(){return reader==this&&token==importToken&&"import".equals(stage)&&!isFinishing()&&!isDestroyed();}
+  void open(String url){
+   try{
+    web=new WebView(MainActivity.this);
+    web.setFocusable(false);web.setFocusableInTouchMode(false);web.setClickable(false);
+    web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+    web.setOnTouchListener((v,event)->true);
+    WebSettings settings=web.getSettings();
+    settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
+    settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+    settings.setJavaScriptEnabled(true);settings.setGeolocationEnabled(false);
+    settings.setMediaPlaybackRequiresUserGesture(true);
+    CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
+    web.setWebViewClient(new WebViewClient(){
+     @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){
+      return !GooglePanel.allowed(request.getUrl().toString(),true);
+     }
+     @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest request){
+      if(request.isForMainFrame()&&!GooglePanel.allowed(request.getUrl().toString(),true))
+       return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
+      return blockedWebResource(request);
+     }
+     @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
+      clockHandler.post(()->complete(null));return true;
+     }
+    });
+    ((FrameLayout)root.getParent()).addView(web,0,new FrameLayout.LayoutParams(-1,-1));
+    clockHandler.postDelayed(deadline,7500);
+    web.loadUrl(url);clockHandler.postDelayed(poll,650);
+   }catch(RuntimeException | LinkageError e){complete(null);}
+  }
+  void probe(){
+   if(!current())return;
+   try{
+    String url=web.getUrl();
+    if(!GooglePanel.allowed(url,false)){clockHandler.postDelayed(poll,500);return;}
+    web.evaluateJavascript(GooglePanel.script(),value->{
+     if(!current())return;
+     try{
+      Object decoded=new JSONTokener(value).nextValue();
+      if(decoded instanceof String&&url.equals(web.getUrl())){
+       GooglePanel panel=GooglePanel.read((String)decoded,url,local.release);
+       if(panel!=null){
+        // Give lazy facts and artwork one more render pass before proceeding.
+        if(++samples>=2||(!panel.poster.isEmpty()&&!panel.details.needsMore())){
+         Movie result=Importer.sharedDraft(raw);result.title=panel.title;
+         Importer.fillDetails(result,panel.details);result.panelPoster=panel.poster;
+         complete(result);return;
+        }
+       }
+      }
+     }catch(Exception ignored){}
+     clockHandler.postDelayed(poll,500);
+    });
+   }catch(RuntimeException error){complete(null);}
+  }
+  void complete(Movie result){
+   if(!current())return;
+   Runnable next=fallback;closePanelReader();
+   if(result!=null)finishImport(token,result);else if(next!=null)next.run();
+  }
+  void close(){
+   clockHandler.removeCallbacks(deadline);clockHandler.removeCallbacks(poll);fallback=null;
+   WebView view=web;web=null;
+   if(view==null)return;
+   if(view.getParent() instanceof ViewGroup)((ViewGroup)view.getParent()).removeView(view);
+   try{view.destroy();}catch(RuntimeException ignored){}
+  }
+ }
  private void importMovie(String raw){
   if(importJob!=null)importJob.cancel(true);cancelAbandonedDraft();clearDraft();int token=++importToken;draft=null;returnReceiptId="";prefs.edit().putString("pendingImport",raw).apply();start("import");titleBar("Import movie",()->{importToken++;if(importJob!=null)importJob.cancel(true);home();});
   LinearLayout middle=vertical();middle.setGravity(Gravity.CENTER);pad(middle,24,24,24,24);root.addView(middle,new LinearLayout.LayoutParams(-1,0,1));ProgressBar pb=new ProgressBar(this);pb.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));middle.addView(pb,new LinearLayout.LayoutParams(dp(44),dp(44)));space(middle,24);
@@ -642,6 +723,11 @@ public class MainActivity extends Activity {
   add(middle,button("Enter movie information manually",false,()->{
    importToken++;if(importJob!=null)importJob.cancel(true);initDraft(local);editMovie();
   }));
+  String page=GooglePanel.page(raw);
+  if(!page.isEmpty()){
+   reader=new PanelReader(token,raw,local);
+   reader.open(page);
+  }
   importJob=pool.submit(()->{
    Importer importer=new Importer(this);
    Movie fetched;
@@ -649,14 +735,15 @@ public class MainActivity extends Activity {
    Movie result=fetched;
    runOnUiThread(()->{
     if(token!=importToken||isFinishing()||isDestroyed()||!"import".equals(stage))return;
-    if(result.title.isEmpty()&&(result.searchOrigin||local.searchOrigin)){
-     showFilmMatches(raw,token,importer.choices);return;
-    }
-    finishImport(token,result);
+    Runnable deliver=()->{
+     if(result.title.isEmpty()&&(result.searchOrigin||local.searchOrigin))showFilmMatches(raw,token,importer.choices);
+     else finishImport(token,result);
+    };
+    if(reader!=null&&reader.current())reader.fallback=deliver;else deliver.run();
    });
   });
   // Only a direct movie caption can bypass a slow page. Never race a query against its result.
-  if(!local.searchOrigin&&!local.title.isEmpty())clockHandler.postDelayed(()->finishImport(token,local),3500);
+  if(page.isEmpty()&&!local.searchOrigin&&!local.title.isEmpty())clockHandler.postDelayed(()->finishImport(token,local),3500);
  }
  private void showFilmMatches(String raw,int token,List<ShareImport.Film> choices){
   start("import");titleBar("Import movie",()->{importToken++;home();});
@@ -1171,8 +1258,13 @@ public class MainActivity extends Activity {
   activeArtwork.add(key);attemptedArtwork.add(attemptKey);
   BrowserCoverJob job=new BrowserCoverJob(movie.id,movie.title,movie.release,movie.poster,key,explicit);
   String link=movie.link;
+  String panelPoster=explicit?"":movie.panelPoster;movie.panelPoster="";
   lookupJobs.put(job.key,artPool.submit(()->{
-   Importer.PosterResult found;try{found=new Importer(this).findPoster(job.title,job.release,job.id,link);}catch(Exception e){found=new Importer.PosterResult("",0);}
+   Importer.PosterResult found;try{
+    Importer loader=new Importer(this);
+    String path=panelPoster.isEmpty()?"":loader.saveAutoImage(panelPoster,"https://www.google.com/",job.id+"_panel",ArtworkSearch.Kind.POSTER);
+    found=path.isEmpty()?loader.findPoster(job.title,job.release,job.id,link):new Importer.PosterResult(path,PosterSearch.LIKELY_OFFICIAL);
+   }catch(Exception e){found=new Importer.PosterResult("",0);}
    final Importer.PosterResult result=found;
    runOnUiThread(()->{
     lookupJobs.remove(job.key);
@@ -1316,5 +1408,5 @@ public class MainActivity extends Activity {
    default:super.onBackPressed();
   }
  }
- @Override protected void onDestroy(){if(genreMenu!=null)genreMenu.dismiss();foreground=false;importToken++;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);imageLoader.close();receiptSharePool.shutdown();pool.shutdownNow();artPool.shutdownNow();coverPool.shutdownNow();metadataPool.shutdownNow();coverQueue.clear();browserCover=null;destroyCoverBrowser();clockHandler.removeCallbacksAndMessages(null);if(artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}super.onDestroy();}
+ @Override protected void onDestroy(){closePanelReader();if(genreMenu!=null)genreMenu.dismiss();foreground=false;importToken++;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);imageLoader.close();receiptSharePool.shutdown();pool.shutdownNow();artPool.shutdownNow();coverPool.shutdownNow();metadataPool.shutdownNow();coverQueue.clear();browserCover=null;destroyCoverBrowser();clockHandler.removeCallbacksAndMessages(null);if(artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}super.onDestroy();}
 }
