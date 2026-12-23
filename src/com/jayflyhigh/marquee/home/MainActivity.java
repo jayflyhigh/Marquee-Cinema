@@ -615,9 +615,10 @@ public class MainActivity extends Activity {
  private String sharedText(Intent intent){
   StringBuilder value=new StringBuilder();CharSequence text=Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())?null:intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
   if(text!=null)value.append(text);
+  if(intent.getData()!=null&&NetworkSafety.syntax(intent.getData().toString())&&value.indexOf(intent.getData().toString())<0)value.append("\n").append(intent.getData());
   if(Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())){try{java.util.ArrayList<CharSequence> items=intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT);if(items!=null)for(CharSequence item:items)if(item!=null&&value.indexOf(item.toString())<0)value.append("\n").append(item);}catch(RuntimeException ignored){}}
   ClipData clip=intent.getClipData();if(clip!=null)for(int i=0;i<Math.min(clip.getItemCount(),8);i++){ClipData.Item item=clip.getItemAt(i);CharSequence t=item.getText();String u=item.getUri()==null?"":item.getUri().toString();if(t!=null&&value.indexOf(t.toString())<0)value.append("\n").append(t);if(NetworkSafety.syntax(u)&&value.indexOf(u)<0)value.append("\n").append(u);}
-  String html=intent.getStringExtra(Intent.EXTRA_HTML_TEXT);if(value.toString().trim().isEmpty()&&html!=null&&!html.isEmpty()){org.jsoup.nodes.Document d=org.jsoup.Jsoup.parse(html.substring(0,Math.min(html.length(),32768)));value.append(d.text());for(org.jsoup.nodes.Element a:d.select("a[href]")){String url=a.attr("href");if(NetworkSafety.syntax(url)){value.append("\n").append(url);break;}}}
+  String html=intent.getStringExtra(Intent.EXTRA_HTML_TEXT);if(Importer.findUrl(value.toString()).isEmpty()&&html!=null&&!html.isEmpty()){org.jsoup.nodes.Document d=org.jsoup.Jsoup.parse(html.substring(0,Math.min(html.length(),32768)));if(value.length()==0)value.append(d.text());for(org.jsoup.nodes.Element a:d.select("a[href]")){String url=a.attr("href");if(NetworkSafety.syntax(url)){value.append("\n").append(url);break;}}}
   CharSequence subject=intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT);if(subject==null)subject=intent.getCharSequenceExtra(Intent.EXTRA_TITLE);
   return ShareImport.combine(value.toString(),subject==null?"":subject.toString());
  }
@@ -625,8 +626,22 @@ public class MainActivity extends Activity {
   if(importJob!=null)importJob.cancel(true);cancelAbandonedDraft();clearDraft();int token=++importToken;draft=null;returnReceiptId="";prefs.edit().putString("pendingImport",raw).apply();start("import");titleBar("Import movie",()->{importToken++;if(importJob!=null)importJob.cancel(true);home();});
   LinearLayout middle=vertical();middle.setGravity(Gravity.CENTER);pad(middle,24,24,24,24);root.addView(middle,new LinearLayout.LayoutParams(-1,0,1));ProgressBar pb=new ProgressBar(this);pb.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));middle.addView(pb,new LinearLayout.LayoutParams(dp(44),dp(44)));space(middle,24);
   String guess=Importer.queryTitle(Importer.findUrl(raw),raw);TextView t=text(guess.isEmpty()?"Finding movie information…":guess,25,WHITE,true);t.setGravity(Gravity.CENTER);add(middle,t);space(middle,8);TextView detail=text("Finding movie information, poster and a cover photo.",15,MUTED,false);detail.setGravity(Gravity.CENTER);add(middle,detail);space(middle,22);
-  add(middle,button("Enter movie information manually",false,()->{importToken++;if(importJob!=null)importJob.cancel(true);Movie manual=new Movie();manual.id=UUID.randomUUID().toString();manual.title=guess;manual.link=Importer.findUrl(raw);if(!NetworkSafety.syntax(manual.link))manual.link="";initDraft(manual);editMovie();}));
-  importJob=pool.submit(()->{Movie m;try{m=new Importer(this).run(raw);}catch(Throwable e){m=new Movie();m.id=UUID.randomUUID().toString();m.link=Importer.findUrl(raw);m.title=guess;}Movie result=m;runOnUiThread(()->{if(token!=importToken||isFinishing()||isDestroyed())return;initDraft(result);if(draft.title.isEmpty())editMovie();});});
+  add(middle,button("Enter movie information manually",false,()->{importToken++;if(importJob!=null)importJob.cancel(true);Movie manual=new Movie();manual.id=UUID.randomUUID().toString();manual.title="";manual.link=Importer.findUrl(raw);if(!NetworkSafety.syntax(manual.link))manual.link="";initDraft(manual);editMovie();}));
+  importJob=pool.submit(()->{Movie m;try{m=new Importer(this).run(raw);}catch(Throwable e){m=new Movie();m.id=UUID.randomUUID().toString();m.link=Importer.findUrl(raw);}Movie result=m;runOnUiThread(()->{if(token!=importToken||isFinishing()||isDestroyed())return;if(result.title.isEmpty()){resolveSharedTitle(raw);return;}initDraft(result);});});
+ }
+ private void resolveSharedTitle(String raw){
+  LinearLayout box=vertical();pad(box,22,12,22,8);
+  add(box,text("Couldn’t verify this movie. Enter its title and optional release year to search again.",15,MUTED,false));
+  space(box,10);EditText input=editField("Movie title (year)","",false);add(box,input);
+  new AlertDialog.Builder(this).setTitle("Find your movie").setView(box)
+   .setPositiveButton("Search",(dialog,which)->{
+    String term=input.getText().toString().trim();
+    if(term.isEmpty())importMovie(raw);else importMovie(term);
+   }).setNeutralButton("Enter manually",(dialog,which)->{
+    Movie manual=new Movie();manual.id=UUID.randomUUID().toString();
+    manual.title=MovieTitle.clean(input.getText().toString(),"");initDraft(manual);editMovie();
+   }).setNegativeButton("Cancel",(dialog,which)->{clearDraft();home();})
+   .setOnCancelListener(dialog->{clearDraft();home();}).show();
  }
  private String dayLabel(LocalDate d){return (d.equals(LocalDate.now())?"Today, ":d.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT,Locale.US)+", ")+d.format(DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US));}
  private void changeDate(){

@@ -62,7 +62,7 @@ public class Importer {
   if(!date.isEmpty()&&!date.equals(MovieDetails.releaseDate(m.release))){m.release=date;changed=true;}
   return changed;
  }
- private void structured(Document d,Movie m,URLs imgs,boolean verify){
+ private boolean structured(Document d,Movie m,URLs imgs,boolean verify){
   List<JSONObject> nodes=new ArrayList<>();for(Element e:d.select("script[type=application/ld+json]"))try{walk(new JSONTokener(e.data()).nextValue(),nodes);}catch(Exception ignored){}
   String site=MovieTitle.siteName(d);
   // A browser share caption may contain the website's name, or an SEO
@@ -84,16 +84,20 @@ public class Importer {
    fillDetails(m,new MovieDetails(str(j,"description"),str(j,"genre"),str(j,"contentRating"),str(j,"duration"),actualDate));
 
    posterCandidate(imgs,imageValue(j));String og=meta(d,"og:image");if(!og.isEmpty())posterCandidate(imgs,og);
-   imgs.verifiedStills.addAll(CoverSearch.pageCandidates(d,m.title,m.release));return;
+   imgs.verifiedStills.addAll(CoverSearch.pageCandidates(d,m.title,m.release));return true;
   }
+  return false;
  }
  private static String labeled(Document d,String name){for(Element e:d.select("[data-attrid]")){String a=e.attr("data-attrid").toLowerCase(Locale.ROOT);if(!a.matches(".*(?::|/|_)(?:"+name+")$")&&!a.equals(name))continue;String s=e.text().replaceFirst("(?i)^(?:"+name+")\\s*:?\\s*","").trim();if(s.length()>0&&s.length()<250)return s;}return "";}
- private void google(Document d,Movie m,URLs imgs){
-  structured(d,m,imgs,true);
+ private boolean google(Document d,Movie m,URLs imgs){
+  boolean verified=structured(d,m,imgs,true);
   String detected=GoogleMetadata.title(d,m.title,m.release);
   MovieDetails panel=GoogleMetadata.parse(d,m.title,m.release);
-  if(!detected.isEmpty()&&(!panel.empty()||m.title.equalsIgnoreCase(detected)||PosterSearch.catalogTitleEquals(m.title+" movie",detected)||PosterSearch.catalogTitleEquals(m.title+" film",detected)))m.title=detected;
+  if(!detected.isEmpty()&&(!panel.empty()||!ShareImport.selectedTitle(d,m.release).isEmpty())){
+   m.title=detected;verified=true;
+  }
   fillDetails(m,panel);
+  return verified;
  }
  static String linkTo(Document d,String host,String pattern){for(Element a:d.select("a[href]")){String s=a.absUrl("href");try{Uri u=Uri.parse(s);if(u.getPath()!=null&&u.getPath().equals("/url")){String q=u.getQueryParameter("q");if(q==null)q=u.getQueryParameter("url");if(q!=null)s=q;}URL v=new URL(s);if((v.getHost().equals(host)||v.getHost().endsWith("."+host))&&v.getPath().matches(pattern)&&goodUrl(s))return s.split("#")[0].split("\\?")[0];}catch(Exception ignored){}}return "";}
  private void wiki(Document d,Movie m,URLs imgs,boolean direct){
@@ -109,39 +113,62 @@ public class Importer {
   imgs.verifiedStills.addAll(CoverSearch.pageCandidates(d,m.title,m.release));
  }
  public Movie run(String raw){
-  String link=findUrl(raw);Movie m=new Movie();m.id=UUID.randomUUID().toString();m.link=goodUrl(link)?link:"";m.title=queryTitle(link,raw);m.release=sharedYear(link,raw);URLs imgs=new URLs();Document d=null;String resolved=link,wiki="";
-  String target=ShareImport.target(link);if(!target.isEmpty()&&ShareImport.searchQuery(target).isEmpty())try{d=get(target);resolved=d.location();String query=queryTitle(resolved,raw);if(!query.isEmpty()&&MovieTitle.searchLink(resolved))m.title=query;if(m.release.isEmpty())m.release=sharedYear(resolved,raw);String host=MovieTitle.host(resolved);
-   if(host.endsWith("wikipedia.org")){wiki(d,m,imgs,true);}
-   else if(MovieTitle.searchLink(resolved)){google(d,m,imgs);imgs.imdb=linkTo(d,"imdb.com","/title/tt[0-9]+/?");wiki=linkTo(d,"wikipedia.org","/wiki/[^:]+");}
+  String link=findUrl(raw);Movie m=new Movie();m.id=UUID.randomUUID().toString();m.link=goodUrl(link)?link:"";m.title=queryTitle(link,raw);m.release=sharedYear(link,raw);URLs imgs=new URLs();Document d=null;String resolved=link;
+  boolean verified=false;String target=ShareImport.target(link);if(!target.isEmpty())try{d=get(target);resolved=d.location();String query=queryTitle(resolved,raw);if(!query.isEmpty()&&MovieTitle.searchLink(resolved))m.title=query;if(m.release.isEmpty())m.release=sharedYear(resolved,raw);String host=MovieTitle.host(resolved);
+   if(host.endsWith("wikipedia.org")){wiki(d,m,imgs,true);verified=d.selectFirst("table.infobox")!=null&&!m.title.isEmpty()&&d.select("table.infobox").text().contains("Directed by");}
+   else if(MovieTitle.searchLink(resolved)){
+    String entity=ShareImport.selectedTitle(d,m.release);
+    if(!entity.isEmpty()){m.title=entity;verified=true;}
+    verified=google(d,m,imgs)||verified;
+   }
    else{
     // Use film-specific page identity instead of the browser share headline.
     String pageTitle=MovieTitle.documentTitle(d),site=MovieTitle.siteName(d);
-    if(!pageTitle.isEmpty())m.title=pageTitle;else m.title=MovieTitle.clean(m.title,resolved,site);
+    if(!pageTitle.isEmpty()&&(host.endsWith("rottentomatoes.com")||!ScreeningIdentity.mediaId(resolved).isEmpty()||!d.select("meta[property=og:type][content^=video]").isEmpty()||m.title.isEmpty()))m.title=pageTitle;
     m.release=choose(m.release,MovieTitle.documentYear(d));
-    structured(d,m,imgs,false);
+    verified=structured(d,m,imgs,false);
+    if(!verified&&!pageTitle.isEmpty()&&d.selectFirst("meta[property=og:type][content=video.movie],meta[property=og:type][content=video.tv_show]")!=null)verified=true;
     if(host.equals("rottentomatoes.com")||host.endsWith(".rottentomatoes.com")){
      MovieDetails detail=MovieDetails.rottenTomatoes(d,m.title,resolved);
      if(MovieDetails.hasDescription(detail.description))m.description=detail.description;
      if(!detail.genre.isEmpty())m.genre=detail.genre;
-     fillDetails(m,detail);
+     fillDetails(m,detail);verified|=!detail.empty();
     }else if(host.equals("themoviedb.org")||host.endsWith(".themoviedb.org")){
      MovieDetails detail=TmdbPosters.detailMetadata(d,TmdbPosters.directMatch(d,m.title,m.release));
      if(MovieDetails.hasDescription(detail.description))m.description=detail.description;
      if(!detail.genre.isEmpty())m.genre=detail.genre;
-     fillDetails(m,detail);
+     fillDetails(m,detail);verified|=!detail.empty();
     }
     if(host.equals("imdb.com")||host.endsWith(".imdb.com"))imgs.imdb=resolved.split("\\?")[0];
    }
   }catch(Exception ignored){}
-  m.title=MovieTitle.clean(m.title,resolved,d==null?"":MovieTitle.siteName(d));
-  // Run the same ordinary Google movie query for every share origin,
-  // including browser search URLs with client/tracking parameters.
-  // Direct movie pages and resolved share links can supply identity first.
-  if(!m.title.isEmpty()&&!Thread.currentThread().isInterrupted())try{
-   Document search=get(GoogleMetadata.searchUrl(m.title,m.release));
-   google(search,m,imgs);
-   imgs.imdb=choose(imgs.imdb,linkTo(search,"imdb.com","/title/tt[0-9]+/?"));
+  if(!verified)m.title=MovieTitle.clean(m.title,resolved,d==null?"":MovieTitle.siteName(d));
+  // Search terms are hints only. Resolve a catalog name before starting artwork or saving.
+  if(!m.title.isEmpty()&&!Thread.currentThread().isInterrupted()&&(!verified||detailsOf(m).needsMore()))try{
+   String hint=verified?m.title:ShareImport.lookupTitle(m.title);
+   Document search=get(GoogleMetadata.searchUrl(hint,m.release));
+   String original=m.title;
+   if(!verified)m.title=hint;
+   verified=google(search,m,imgs)||verified;
+   if(!verified){
+    m.title=original;
+    String[] film=ShareImport.filmResult(search,original,m.release);
+    if(film!=null){
+     m.title=film[0];m.release=film[1];imgs.imdb="https://www.imdb.com/title/"+film[2]+"/";verified=true;
+    }
+   }
   }catch(Exception ignored){}
+  if(!verified&&!m.title.isEmpty()&&!Thread.currentThread().isInterrupted())try{
+   String hint=ShareImport.lookupTitle(m.title);
+   Document catalog=get(TmdbPosters.searchUrl(ShareImport.catalogQuery(m.title)));
+   TmdbPosters.Match match=TmdbPosters.searchMatch(catalog,m.title,m.release);
+   if(match==null)match=TmdbPosters.searchMatch(catalog,hint,m.release);
+   if(match!=null){
+    m.title=match.title;m.release=choose(match.year,m.release);verified=true;
+    if(MovieDetails.hasDescription(match.overview))m.description=match.overview;
+   }
+  }catch(Exception ignored){}
+  if(!verified){m.title="";return m;}
   m.imdbUrl=imgs.imdb;
   // Metadata recovery takes place in the same background lookup for every
   // share origin. The initial page provides identity and any reliable data
@@ -150,7 +177,7 @@ public class Importer {
   // enters exactly the same independent official-poster and movie-still
   // search pipeline after the draft opens. Never preselect a site's
   // social thumbnail as the final poster or cover.
-  m.title=MovieTitle.clean(m.title,resolved,d==null?"":MovieTitle.siteName(d));
+  m.title=m.title.trim();
   m.duration=MovieFormat.duration(m.duration);m.release=MovieFormat.release(m.release);
   return m;
  }

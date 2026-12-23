@@ -26,6 +26,28 @@ public class ShareImportTest {
   check(GoogleMetadata.searchUrl(ShareImport.title(browser,browser),"").equals(GoogleMetadata.searchUrl(ShareImport.title(google,google),"")),"identical standardized Google query");
   String lego="https://www.google.com/search?q=the+lego+movie";
   check(GoogleMetadata.title(Jsoup.parse("<h1 data-attrid='kc:/film/film:title'>The Lego Movie</h1>",lego),ShareImport.title(lego,lego),"").equals("The Lego Movie"),"verified official title restores Movie suffix");
+  String messy="https://www.google.com/search?q=where+can+i+watch+back+to+the+future+1985+movie+trailer";
+  title(messy,messy,"Back to the Future");
+  check(ShareImport.year(messy,messy).equals("1985"),"search year with trailer");
+  title("","where to watch interstellar on netflix","Interstellar");
+  title("","Interstellar (2014) - Google Search","Interstellar");
+  title(lego,lego,"The Lego Movie");
+  title("https://www.google.com/#q=interstellar+showtimes+near+me","","Interstellar");
+  title("https://search.brave.com/search?q=interstellar+cast","","Interstellar");
+  String original="https://www.google.com/search?q=movie+with+the+time+traveling+car";
+  String panel="<div class=knowledge-panel><h1 data-attrid='kc:/film/film:title'>Back to the Future</h1><span data-attrid=subtitle>1985 · Science fiction</span></div>";
+  check(ShareImport.selectedTitle(Jsoup.parse(panel,original),"").equals("Back to the Future"),"selected Google film takes priority over free-form query");
+  check(ShareImport.selectedTitle(Jsoup.parse(panel,original),"2015").isEmpty(),"wrong year");
+  check(ShareImport.selectedTitle(Jsoup.parse(panel+panel,original),"").isEmpty(),"ambiguous cards");
+  check(ShareImport.selectedTitle(Jsoup.parse("<h1>movie with the time traveling car</h1>",original),"").isEmpty(),"query header is not a film");
+  check(ShareImport.selectedTitle(Jsoup.parse(panel,"https://example.org/"),"").isEmpty(),"untrusted card");
+  check(ShareImport.catalogQuery("Dune 2021").equals("Dune"),"search without year, match with year");
+  String result="<a href='https://www.imdb.com/title/tt1160419/'><h3>Dune (2021) - IMDb</h3></a>";
+  String remake="<a href='https://www.imdb.com/title/tt0087182/'><h3>Dune (1984) - IMDb</h3></a>";
+  check(ShareImport.filmResult(Jsoup.parse(result+remake,google),"Dune","")==null,"ambiguous remakes");
+  check(ShareImport.filmResult(Jsoup.parse(result+remake,google),"Dune 2021","")[2].equals("tt1160419"),"release year identifies remake");
+  check(ShareImport.filmResult(Jsoup.parse(result,google),"Other movie","")==null,"unrelated film rejected");
+  check(ShareImport.filmResult(Jsoup.parse(result,google),"Dune","1984")==null,"wrong release rejected");
   System.out.println("Browser, Google, shared subject, redirect and year checks passed.");
  }
 }
