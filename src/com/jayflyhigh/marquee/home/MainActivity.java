@@ -1145,7 +1145,9 @@ public class MainActivity extends Activity {
   ArrayList<Movie> matches=new ArrayList<>();
   for(Movie candidate:movies){if(candidate.id.equals(draft.id)){commitScreening(candidate);return;}if(ScreeningIdentity.same(draft.title,draft.release,draft.link,draft.imdbUrl,candidate.title,candidate.release,candidate.link,candidate.imdbUrl))matches.add(candidate);}
   if(matches.isEmpty()){commitScreening(null);return;}
-  new AlertDialog.Builder(this).setTitle("Movie already saved").setMessage("Keep independent tickets and reminders for each screening.")
+  // A platform AlertDialog message replaces its list content. Use a list-only
+  // dialog so all three screening choices are visible and actionable.
+  new AlertDialog.Builder(this).setTitle("Movie already saved")
    .setItems(new String[]{"Update existing screening","Create another screening","Cancel"},(dialog,choice)->{
     if(choice==1)commitScreening(null);
     else if(choice==0){if(matches.size()==1)commitScreening(matches.get(0));else{String[] labels=new String[matches.size()];for(int i=0;i<labels.length;i++)labels[i]=screeningLabel(matches.get(i));new AlertDialog.Builder(this).setTitle("Choose screening to update").setItems(labels,(d,w)->commitScreening(matches.get(w))).setNegativeButton("Cancel",null).show();}}

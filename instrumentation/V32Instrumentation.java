@@ -38,10 +38,34 @@ public final class V32Instrumentation extends Instrumentation {
    check(hour!=null&&minute!=null,"manual time fields visible");setText(hour,"9");setText(minute,"17");clickAccessible("PM");clickAccessible("Confirm");idle();
    check(stage().equals("tickets"),"custom time continues to tickets");check(((Integer)field(activity,"selectedMinute"))==1277,"exact custom time retained");
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();check(stage().equals("showtimes")&&((Integer)field(activity,"selectedMinute"))==1277,"Back retains custom time");
-   // New showing of the same movie must not overwrite the existing ID.
-   main(()->{try{Object draft=field(activity,"draft");draft.getClass().getField("id").set(draft,"another-fixture");invoke(activity,"chooseTime",new Class<?>[]{int.class},1277);}catch(Exception e){throw new RuntimeException(e);}});idle();
-   clickText("Save");idle();clickAccessible("Create another screening");idle();
+   // Start a genuine fresh import of the same movie, with a different screening ID.
+   JSONObject original=movies().getJSONObject(0);
+   String originalId=original.getString("id");
+   int originalMinute=original.getInt("minute");
+   main(()->{try{
+    Class<?> movieType=activity.getClassLoader().loadClass("com.jayflyhigh.marquee.home.Movie");
+    JSONObject copy=new JSONObject(original.toString()).put("id","another-fixture");
+    Object imported=movieType.getConstructor(JSONObject.class).newInstance(copy);
+    invoke(activity,"initDraft",new Class<?>[]{movieType},imported);
+    Field dayField=activity.getClass().getDeclaredField("day");dayField.setAccessible(true);dayField.set(activity,LocalDate.now().plusDays(2));
+    invoke(activity,"chooseTime",new Class<?>[]{int.class},1277);
+   }catch(Exception e){throw new RuntimeException(e);}});idle();
+   check(stage().equals("tickets"),"fresh import opens ticket selection");
+   clickDescription("Add Adult ticket");idle();clickText("Save");idle();
+   awaitDuplicateChoices();
+   clickAccessible("Cancel");idle();
+   check(stage().equals("tickets")&&movies().length()==120,"cancel retains draft without saving duplicate");
+   clickText("Save");idle();awaitDuplicateChoices();
+   clickAccessible("Create another screening");idle();
    JSONArray films=movies();check(films.length()==121,"duplicate creates independent screening");
+   JSONObject originalSaved=null,additional=null;
+   for(int i=0;i<films.length();i++){
+    JSONObject item=films.getJSONObject(i);
+    if(originalId.equals(item.getString("id")))originalSaved=item;
+    if("another-fixture".equals(item.getString("id")))additional=item;
+   }
+   check(originalSaved!=null&&originalSaved.getInt("minute")==originalMinute,"original screening time preserved");
+   check(additional!=null&&additional.getInt("minute")==1277,"second screening has independent ID and time");
    // Validate portable archive round trip without leaving the test device.
    ClassLoader loader=activity.getClassLoader();Class<?> backup=loader.loadClass("com.jayflyhigh.marquee.home.BackupArchive");
    ByteArrayOutputStream bytes=new ByteArrayOutputStream();SharedPreferences prefs=context.getSharedPreferences("marquee",0);
@@ -123,6 +147,16 @@ public final class V32Instrumentation extends Instrumentation {
  private void clickText(String value){main(()->{View view=find(activity.getWindow().getDecorView(),value,false);if(view==null)throw new AssertionError(value);view.performClick();});}
  private AccessibilityNodeInfo search(AccessibilityNodeInfo node,String value,boolean hint){if(node==null)return null;CharSequence t=hint?node.getHintText():node.getText();if(value.equalsIgnoreCase(t==null?"":t.toString())||(!hint&&value.contentEquals(node.getContentDescription()==null?"":node.getContentDescription()))||(!hint&&value.equalsIgnoreCase("Confirm")&&"android:id/button1".equals(node.getViewIdResourceName())))return node;for(int i=0;i<node.getChildCount();i++){AccessibilityNodeInfo found=search(node.getChild(i),value,hint);if(found!=null)return found;}return null;}
  private AccessibilityNodeInfo nodeByHint(String value)throws Exception{for(int i=0;i<10;i++){AccessibilityNodeInfo n=search(getUiAutomation().getRootInActiveWindow(),value,true);if(n!=null)return n;Thread.sleep(200);}return null;}
+ private void awaitDuplicateChoices()throws Exception{
+  for(int i=0;i<25;i++){
+   AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+   if(search(root,"Movie already saved",false)!=null
+     &&search(root,"Update existing screening",false)!=null
+     &&search(root,"Create another screening",false)!=null
+     &&search(root,"Cancel",false)!=null){check(true,"all duplicate screening choices visible");return;}
+   Thread.sleep(200);
+  }throw new AssertionError("Duplicate screening dialog does not expose all three choices");
+ }
  private void clickAccessible(String text)throws Exception{
   for(int i=0;i<25;i++){
    AccessibilityNodeInfo node=search(getUiAutomation().getRootInActiveWindow(),text,false);
