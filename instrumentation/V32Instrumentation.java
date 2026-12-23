@@ -30,6 +30,8 @@ public final class V32Instrumentation extends Instrumentation {
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);idle();
    clickDescription("Open Fixture 0 receipt");idle();check(stage().equals("receipt"),"ticket opens receipt");
    check(textExists("Receipt"),"receipt title");
+   receiptSafeArea();
+   shareReceipt();
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();check(stage().equals("home"),"receipt back returns home");check("Drama".equals(field(activity,"activeGenre")),"genre preserved");
    clickDescription("Open Fixture 0 receipt");idle();clickText("Change showtime");idle();check(stage().equals("showtimes"),"ticket editor");
    main(()->{try{invoke(activity,"customTime",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
@@ -85,6 +87,110 @@ public final class V32Instrumentation extends Instrumentation {
    }
    result.putString("stream","\n"+checks+" Marquee Android device checks passed.\n");finish(Activity.RESULT_OK,result);
   }catch(Throwable t){result.putString("stream","\nFAILED: "+android.util.Log.getStackTraceString(t)+"\n");finish(Activity.RESULT_CANCELED,result);}
+ }
+ /** Explicitly emulate a large camera cutout and keyboard inset on the receipt view. */
+ private void receiptSafeArea()throws Exception{
+  if(Build.VERSION.SDK_INT<30)return;
+  main(()->{try{
+   View content=(View)field(activity,"root");
+   View container=(View)content.getParent();
+   WindowInsets simulated=new WindowInsets.Builder()
+     .setInsetsIgnoringVisibility(WindowInsets.Type.systemBars(),Insets.of(12,90,16,32))
+     .setDisplayCutout(new DisplayCutout(new Rect(20,130,24,0),java.util.Collections.singletonList(new Rect(0,0,120,130))))
+     .setInsets(WindowInsets.Type.ime(),Insets.of(0,0,0,300))
+     .setVisible(WindowInsets.Type.ime(),true).build();
+   container.dispatchApplyWindowInsets(simulated);
+   check(content.getPaddingTop()>=130&&content.getPaddingLeft()>=20&&content.getPaddingRight()>=24,"receipt respects camera cutout on all screen edges");
+   check(content.getPaddingBottom()>=300,"receipt respects keyboard and navigation safe area");
+   WindowInsets real=container.getRootWindowInsets();
+   if(real!=null)container.dispatchApplyWindowInsets(real);
+   container.requestApplyInsets();
+  }catch(Exception e){throw new RuntimeException(e);}});
+  idle();
+ }
+ /** Intercept the system chooser and verify the actual shared receipt payload. */
+ private void shareReceipt()throws Exception{
+  final java.util.concurrent.atomic.AtomicReference<Intent> outgoing=new java.util.concurrent.atomic.AtomicReference<>();
+  ActivityMonitor monitor=new ActivityMonitor(){
+   @Override public ActivityResult onStartActivity(Intent intent){
+    if(!Intent.ACTION_CHOOSER.equals(intent.getAction()))return null;
+    outgoing.set(intent.getParcelableExtra(Intent.EXTRA_INTENT));
+    return new ActivityResult(Activity.RESULT_CANCELED,null);
+   }
+  };
+  addMonitor(monitor);
+  try{
+   main(()->{try{
+    ScrollView receipt=(ScrollView)field(activity,"receiptView");
+    receipt.fullScroll(View.FOCUS_DOWN);
+   }catch(Exception e){throw new RuntimeException(e);}});
+   clickDescription("Share receipt");
+   for(int i=0;i<50&&outgoing.get()==null;i++)Thread.sleep(100);
+   Intent send=outgoing.get();
+   check(send!=null&&Intent.ACTION_SEND.equals(send.getAction())&&"image/png".equals(send.getType()),"Share opens Android chooser with PNG");
+   check((send.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0&&send.getClipData()!=null,"share grants read-only image access");
+   android.net.Uri uri=send.getParcelableExtra(Intent.EXTRA_STREAM);
+   check(uri!=null&&"content".equals(uri.getScheme()),"receipt uses private content URI");
+   String text=send.getStringExtra(Intent.EXTRA_TEXT);
+   check(text!=null&&text.contains("Fixture 0")&&text.contains("3:00 PM")&&text.contains("Living Room")&&text.contains("1 × Adult"),"shared receipt has exact screening details");
+   BitmapFactory.Options size=new BitmapFactory.Options();size.inJustDecodeBounds=true;
+   try(InputStream stream=context.getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(stream,null,size);}
+   check("image/png".equals(size.outMimeType)&&size.outWidth>0&&size.outHeight>0,"shared PNG is readable");
+   check(size.outWidth==1440,"shared document uses a fixed high-resolution width");
+   check(size.outHeight>size.outWidth&&(long)size.outWidth*size.outHeight<=7_000_000,"complete portrait receipt stays within bitmap memory budget");
+   BitmapFactory.Options previewOptions=new BitmapFactory.Options();previewOptions.inSampleSize=4;
+   try(InputStream stream=context.getContentResolver().openInputStream(uri)){
+    Bitmap preview=BitmapFactory.decodeStream(stream,null,previewOptions);
+    check(preview!=null,"actual attachment decodes as an image");
+    int w=preview.getWidth(),h=preview.getHeight();
+    int topSafe=Math.round(w*0.16f),sideSafe=Math.round(w*0.06f);
+    boolean clean=true,hasPaper=false,hasPoster=false;
+    for(int yy=0;yy<h;yy++)for(int xx=0;xx<w;xx++){
+     int pixel=preview.getPixel(xx,yy);
+     if(yy<topSafe||yy>=h-topSafe||xx<sideSafe||xx>=w-sideSafe)clean&=pixel==0xff101216;
+     hasPaper|=pixel==0xfff8f0e2;
+     hasPoster|=Color.green(pixel)>200&&Color.red(pixel)>140&&Color.red(pixel)<180&&Color.blue(pixel)>190;
+    }
+    check(clean,"entire exported PNG has unobstructed, generous top, bottom and side safe areas");
+    check(hasPaper&&hasPoster,"receipt paper and saved poster are included in the actual attachment");
+    preview.recycle();
+   }
+   String rich=send.getStringExtra(Intent.EXTRA_HTML_TEXT);
+   check(rich!=null&&rich.contains("MARQUEE CINEMA")&&rich.contains("Fixture 0")&&rich.contains("3:00 PM")&&rich.contains("Living Room"),"styled email body preserves movie and screening details");
+   check(send.getStringExtra(Intent.EXTRA_SUBJECT).contains("Fixture 0 | Marquee Cinema"),"polished email subject populated");
+   boolean readOnly=false;try(android.os.ParcelFileDescriptor fd=context.getContentResolver().openFileDescriptor(uri,"w")){}catch(FileNotFoundException|SecurityException e){readOnly=true;}
+   check(readOnly,"receipt provider rejects writes");
+   check("receipt".equals(stage()),"sharing does not navigate away from receipt");
+   // Share from a different scroll position with synthetic camera cutout insets.
+   // The fresh attachment must be byte-for-byte identical to the first document.
+   byte[] first=pngBytes(uri);
+   main(()->{try{
+    ScrollView receipt=(ScrollView)field(activity,"receiptView");receipt.scrollTo(0,0);
+    if(Build.VERSION.SDK_INT>=30){
+     View root=(View)field(activity,"root");
+     ((View)root.getParent()).dispatchApplyWindowInsets(new WindowInsets.Builder()
+       .setInsetsIgnoringVisibility(WindowInsets.Type.systemBars(),Insets.of(42,140,42,90))
+       .setDisplayCutout(new DisplayCutout(new Rect(42,180,42,0),Collections.singletonList(new Rect(0,0,150,180))))
+       .build());
+    }
+   }catch(Exception e){throw new RuntimeException(e);}});
+   idle();outgoing.set(null);clickDescription("Share receipt");
+   for(int i=0;i<80&&outgoing.get()==null;i++)Thread.sleep(100);
+   Intent second=outgoing.get();
+   check(second!=null&&second.getParcelableExtra(Intent.EXTRA_STREAM)!=null,"resharing with a large camera cutout still includes a PNG");
+   android.net.Uri secondUri=second.getParcelableExtra(Intent.EXTRA_STREAM);
+   check(!uri.equals(secondUri)&&Arrays.equals(first,pngBytes(secondUri)),"fresh receipt pixels are independent of camera insets and scroll position");
+   main(()->{try{
+    View parent=(View)((View)field(activity,"root")).getParent();
+    WindowInsets real=parent.getRootWindowInsets();if(real!=null)parent.dispatchApplyWindowInsets(real);
+    parent.requestApplyInsets();
+   }catch(Exception e){throw new RuntimeException(e);}});idle();
+  }finally{removeMonitor(monitor);}
+ }
+ private byte[] pngBytes(android.net.Uri uri)throws Exception{
+  try(InputStream stream=context.getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+   byte[] buffer=new byte[8192];int n;while((n=stream.read(buffer))!=-1)out.write(buffer,0,n);return out.toByteArray();
+  }
  }
  private void seed()throws Exception{
   File art=new File(context.getFilesDir(),"art");art.mkdirs();File file=new File(art,"fixture.jpg");
