@@ -764,7 +764,8 @@ public class MainActivity extends Activity {
  }
  private void customTime(){
   LocalTime current=LocalTime.now().plusMinutes(1);int initial=selectedMinute>=0?selectedMinute:current.getHour()*60+current.getMinute();
-  LinearLayout box=vertical();pad(box,16,4,16,12);
+  Dialog dialog=new Dialog(this);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+  LinearLayout box=vertical();pad(box,0,4,0,8);
   TimePicker clock=new TimePicker(this,null,android.R.attr.timePickerStyle);clock.setIs24HourView(false);clock.setHour(initial/60);clock.setMinute(initial%60);add(box,clock);
   LinearLayout manual=vertical();manual.setVisibility(View.GONE);
   LinearLayout fields=horizontal();EditText hour=editField("Hour","",false),minute=editField("Minute","",false);hour.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);minute.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -774,15 +775,23 @@ public class MainActivity extends Activity {
   java.util.function.IntSupplier manualValue=()->{try{int h=Integer.parseInt(hour.getText().toString()),m=Integer.parseInt(minute.getText().toString());if(h<1||h>12||m<0||m>59)return -1;return ((h%12)+(periods.getCheckedRadioButtonId()==pm.getId()?12:0))*60+m;}catch(Exception ex){return -1;}};
   TextView toggle=button("Enter time with keyboard",false,null);toggle.setOnClickListener(v->{
    if(!keyboard[0]){
-    int h=clock.getHour();hour.setText(Integer.toString(h%12==0?12:h%12));minute.setText(String.format(Locale.US,"%02d",clock.getMinute()));periods.check(h>=12?pm.getId():am.getId());clock.setVisibility(View.GONE);manual.setVisibility(View.VISIBLE);toggle.setText("Use clock");keyboard[0]=true;
-   }else{int time=manualValue.getAsInt();if(time<0){toast("Enter a valid hour and minute");return;}clock.setHour(time/60);clock.setMinute(time%60);manual.setVisibility(View.GONE);clock.setVisibility(View.VISIBLE);toggle.setText("Enter time with keyboard");keyboard[0]=false;}
+    int h=clock.getHour();hour.setText(Integer.toString(h%12==0?12:h%12));minute.setText(String.format(Locale.US,"%02d",clock.getMinute()));periods.check(h>=12?pm.getId():am.getId());clock.setVisibility(View.GONE);manual.setVisibility(View.VISIBLE);toggle.setText("Use clock");keyboard[0]=true;if(dialog.getWindow()!=null)dialog.getWindow().setLayout(Math.min(dp(420),getResources().getDisplayMetrics().widthPixels-dp(16)),dp(290));
+   }else{int time=manualValue.getAsInt();if(time<0){toast("Enter a valid hour and minute");return;}clock.setHour(time/60);clock.setMinute(time%60);manual.setVisibility(View.GONE);clock.setVisibility(View.VISIBLE);toggle.setText("Enter time with keyboard");keyboard[0]=false;if(dialog.getWindow()!=null)dialog.getWindow().setLayout(Math.min(dp(420),getResources().getDisplayMetrics().widthPixels-dp(16)),Math.min(dp(590),getResources().getDisplayMetrics().heightPixels-dp(30)));}
   });add(box,toggle);
-  AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Custom showtime").setView(scroller(box)).setNegativeButton("Cancel",null).setPositiveButton("Confirm",null).create();
-  dialog.setOnShowListener(d->dialog.getButton(-1).setOnClickListener(v->{
+  LinearLayout surface=vertical();surface.setBackground(shape(PANEL,22,LINE));pad(surface,16,12,16,14);
+  add(surface,text("Custom showtime",22,WHITE,true));space(surface,8);
+  ScrollView scroll=scroller(box);surface.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+  LinearLayout footer=horizontal();TextView cancel=button("Cancel",false,dialog::dismiss),confirm=button("Confirm",true,()->{
    clock.clearFocus();int time=keyboard[0]?manualValue.getAsInt():clock.getHour()*60+clock.getMinute();
    if(time<0||!Schedule.available(day,time,ZonedDateTime.now())){toast("Choose a future, valid local time");return;}
    dialog.dismiss();chooseTime(time);
-  }));dialog.show();
+  });
+  confirm.setContentDescription("Confirm");cancel.setContentDescription("Cancel");
+  LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,dp(48),1);left.setMargins(0,0,dp(6),0);footer.addView(cancel,left);LinearLayout.LayoutParams right=new LinearLayout.LayoutParams(0,dp(48),1);right.setMargins(dp(6),0,0,0);footer.addView(confirm,right);add(surface,footer);
+  periods.setOnCheckedChangeListener((group,id)->{if(keyboard[0]){((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(hour.getWindowToken(),0);hour.clearFocus();minute.clearFocus();}});
+  dialog.setContentView(surface);dialog.setCanceledOnTouchOutside(true);Window window=dialog.getWindow();if(window!=null){window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.7f);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);}
+  dialog.show();if(window!=null)window.setLayout(Math.min(dp(420),getResources().getDisplayMetrics().widthPixels-dp(16)),Math.min(dp(590),getResources().getDisplayMetrics().heightPixels-dp(30)));
+
  }
  private EditText editField(String label,String value,boolean multiline){EditText e=new EditText(this);e.setTextColor(WHITE);e.setHintTextColor(MUTED);e.setTextSize(16);e.setHint(label);e.setText(value);e.setSingleLine(!multiline);if(multiline){e.setMinLines(3);e.setGravity(Gravity.TOP);}return e;}
  private void editMovie(){
