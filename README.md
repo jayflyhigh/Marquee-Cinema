@@ -44,7 +44,7 @@ Poster v1.3:
   download were verified in this build environment. Physical-phone execution
   was not verified.
 
-Keep this source ZIP private because it contains the development signing key.
+The original source ZIP contained the development signing key; this repository excludes it.
 
 Cover v1.4:
 - The automatic cover picker now looks for the movie's title-specific, public

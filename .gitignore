@@ -1,0 +1,13 @@
+# Generated Android build outputs
+/build/
+*.apk
+!downloads/Marquee-Home-Cinema-v3.1.apk
+*.jks
+*.keystore
+*.p12
+*.pem
+local.properties
+.env
+.DS_Store
+.idea/
+.gradle/
