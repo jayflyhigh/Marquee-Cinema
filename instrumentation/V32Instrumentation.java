@@ -30,6 +30,7 @@ public final class V32Instrumentation extends Instrumentation {
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);idle();
    clickDescription("Open Fixture 0 receipt");idle();check(stage().equals("receipt"),"ticket opens receipt");
    check(textExists("Receipt"),"receipt title");
+   shareReceipt();
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();check(stage().equals("home"),"receipt back returns home");check("Drama".equals(field(activity,"activeGenre")),"genre preserved");
    clickDescription("Open Fixture 0 receipt");idle();clickText("Change showtime");idle();check(stage().equals("showtimes"),"ticket editor");
    main(()->{try{invoke(activity,"customTime",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
@@ -85,6 +86,43 @@ public final class V32Instrumentation extends Instrumentation {
    }
    result.putString("stream","\n"+checks+" Marquee Android device checks passed.\n");finish(Activity.RESULT_OK,result);
   }catch(Throwable t){result.putString("stream","\nFAILED: "+android.util.Log.getStackTraceString(t)+"\n");finish(Activity.RESULT_CANCELED,result);}
+ }
+ /** Intercept the system chooser and verify the actual shared receipt payload. */
+ private void shareReceipt()throws Exception{
+  final java.util.concurrent.atomic.AtomicReference<Intent> outgoing=new java.util.concurrent.atomic.AtomicReference<>();
+  ActivityMonitor monitor=new ActivityMonitor(){
+   @Override public ActivityResult onStartActivity(Intent intent){
+    if(!Intent.ACTION_CHOOSER.equals(intent.getAction()))return null;
+    outgoing.set(intent.getParcelableExtra(Intent.EXTRA_INTENT));
+    return new ActivityResult(Activity.RESULT_CANCELED,null);
+   }
+  };
+  addMonitor(monitor);
+  try{
+   final int[] paperSize=new int[2];
+   main(()->{try{
+    ScrollView receipt=(ScrollView)field(activity,"receiptView");
+    View paper=((ViewGroup)receipt.getChildAt(0)).getChildAt(0);
+    paperSize[0]=paper.getWidth();paperSize[1]=paper.getHeight();
+    receipt.fullScroll(View.FOCUS_DOWN);
+   }catch(Exception e){throw new RuntimeException(e);}});
+   clickDescription("Share receipt");
+   for(int i=0;i<50&&outgoing.get()==null;i++)Thread.sleep(100);
+   Intent send=outgoing.get();
+   check(send!=null&&Intent.ACTION_SEND.equals(send.getAction())&&"image/png".equals(send.getType()),"Share opens Android chooser with PNG");
+   check((send.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0&&send.getClipData()!=null,"share grants read-only image access");
+   android.net.Uri uri=send.getParcelableExtra(Intent.EXTRA_STREAM);
+   check(uri!=null&&"content".equals(uri.getScheme()),"receipt uses private content URI");
+   String text=send.getStringExtra(Intent.EXTRA_TEXT);
+   check(text!=null&&text.contains("Fixture 0")&&text.contains("3:00 PM")&&text.contains("Living Room")&&text.contains("1 × Adult"),"shared receipt has exact screening details");
+   BitmapFactory.Options size=new BitmapFactory.Options();size.inJustDecodeBounds=true;
+   try(InputStream stream=context.getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(stream,null,size);}
+   check("image/png".equals(size.outMimeType)&&size.outWidth>0&&size.outHeight>0,"shared PNG is readable");
+   check(Math.abs(size.outHeight/(float)size.outWidth-paperSize[1]/(float)paperSize[0])<.04f,"entire receipt exported, including scrolled-off content");
+   boolean readOnly=false;try(android.os.ParcelFileDescriptor fd=context.getContentResolver().openFileDescriptor(uri,"w")){}catch(FileNotFoundException|SecurityException e){readOnly=true;}
+   check(readOnly,"receipt provider rejects writes");
+   check("receipt".equals(stage()),"sharing does not navigate away from receipt");
+  }finally{removeMonitor(monitor);}
  }
  private void seed()throws Exception{
   File art=new File(context.getFilesDir(),"art");art.mkdirs();File file=new File(art,"fixture.jpg");

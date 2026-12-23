@@ -1,7 +1,7 @@
 name: Marquee Android CI
 on:
   push:
-    branches: [main, fixing-issues, fix-pinch-and-zoom]
+    branches: [main, fixing-issues, fix-pinch-and-zoom, share-any-reciept]
   pull_request:
   workflow_dispatch:
 concurrency:

@@ -29,6 +29,12 @@ public class ReceiptFormatTest {
   check(ReceiptFormat.posterWidth(250,12,160)==105,"Narrow phone retains usable showtime column");
   check(ReceiptFormat.posterWidth(482,12,160)==160,"Large-screen poster capped to fit receipt");
   check(ReceiptFormat.posterWidth(10,12,160)==1,"Extremely narrow layout has safe positive size");
+  String shared=ReceiptFormat.shareText("Example Movie","2027-03-05",1277,"Bedroom",new int[]{2,1,0});
+  check(shared.contains("MARQUEE CINEMA")&&shared.contains("Example Movie"),"Share receipt brand and film");
+  check(shared.contains("Friday, March 5, 2027")&&shared.contains("9:17 PM"),"Share exact saved date and custom time");
+  check(shared.contains("Location: Bedroom")&&shared.contains("2 × Adult")&&shared.contains("1 × Child")&&!shared.contains("Senior")&&shared.contains("3 tickets"),"Share screening location and exact ticket breakdown");
+  String unavailable=ReceiptFormat.shareText("Old receipt","2025-01-02",0,"",null);
+  check(unavailable.contains("Thursday, January 2, 2025")&&unavailable.contains("12:00 AM")&&unavailable.contains("Location not set"),"Past and incomplete receipts can be shared");
   System.out.println(checks+" receipt data formatting checks passed.");
  }
 }

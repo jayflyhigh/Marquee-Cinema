@@ -29,6 +29,16 @@ public final class ReceiptFormat {
   int usable=Math.max(1,contentWidth-Math.max(0,gap));
   return Math.max(1,Math.min(Math.max(1,maximum),Math.round(usable*.44f)));
  }
+ /** Plain-text alternative for messaging clients and unusually long receipts. */
+ public static String shareText(String title,String date,int minute,String location,int[] counts){
+  StringBuilder out=new StringBuilder("MARQUEE CINEMA\nScreening receipt\n\n");
+  out.append(value(title)).append("\n").append(date(date)).append(" • ").append(time(minute))
+     .append("\nLocation: ").append(location==null||location.trim().isEmpty()?"Location not set":location.trim())
+     .append("\n\nTickets\n");
+  for(TicketLine line:tickets(counts))out.append(line.label()).append(" — FREE\n");
+  out.append("Total: ").append(ticketCount(counts)).append(" • FREE");
+  return out.toString();
+ }
  public static String compactMovieInfo(String rating,String runtime){
   ArrayList<String> values=new ArrayList<>();String r=MovieFormat.rating(rating),d=MovieFormat.duration(runtime);
   if(!r.isEmpty())values.add(r);if(!d.isEmpty())values.add(d);return String.join("  ·  ",values);

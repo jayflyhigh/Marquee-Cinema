@@ -6,6 +6,10 @@ Marquee Cinema is a native Android home-cinema planner. Share a movie from a bro
 **Android:** 8.0 (API 26) or newer · target API 36
 **Package:** `com.jayflyhigh.marquee.cinema`  
 
+## Share any receipt
+
+Open a saved screening's receipt and tap **Share** in the top bar. Android's sharing menu sends the entire receipt as a PNG, including the saved date, exact showtime, location, ticket counts, and receipt artwork as displayed. Text details are included for compatible apps and used as a fallback if the image cannot be rendered. Past screenings and receipts with missing optional artwork can also be shared. Temporary receipt images are private, read-only, and granted to the chosen sharing app; no storage permissions are required.
+
 ## v3.2 — Stability, performance and user experience
 
 ### Changelog

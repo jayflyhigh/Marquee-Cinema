@@ -343,11 +343,16 @@ public class MainActivity extends Activity {
   Movie saved=savedById(movie.id);if(saved==null){home();return;}
   receiptScroll=0;renderReceipt(saved);if(foreground){clockHandler.removeCallbacks(metadataRetryTick);clockHandler.post(metadataRetryTick);}
  }
+ private boolean receiptShareBusy=false;
+ private final ExecutorService receiptSharePool=Executors.newSingleThreadExecutor();
  private void renderReceipt(Movie m){
   cancelAbandonedDraft();draft=null;clearDraft();receiptId=m.id;metadataFollowId=m.id;returnReceiptId="";start("receipt");requestMetadata(m,false);
   LinearLayout bar=horizontal();pad(bar,12,8,14,8);
   bar.addView(iconButton("‹","Back to Movies",()->home()),new LinearLayout.LayoutParams(dp(44),dp(48)));
   bar.addView(text("Receipt",27,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+  TextView share=button("Share",false,()->{});share.setContentDescription("Share receipt");
+  share.setTextColor(ACCENT);share.setEnabled(!receiptShareBusy);
+  LinearLayout.LayoutParams shareParams=new LinearLayout.LayoutParams(-2,dp(44));shareParams.setMargins(dp(4),0,dp(4),0);bar.addView(share,shareParams);
   bar.addView(iconButton("⋯","Movie options",()->{Movie current=savedById(receiptId);if(current!=null)savedMenu(current);}),new LinearLayout.LayoutParams(dp(48),dp(48)));add(root,bar);
   LinearLayout outer=vertical();outer.setGravity(Gravity.CENTER_HORIZONTAL);pad(outer,16,8,16,30);
   receiptView=scroller(outer);root.addView(receiptView,new LinearLayout.LayoutParams(-1,0,1));
@@ -418,6 +423,18 @@ public class MainActivity extends Activity {
   View edge=new View(this){private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
    @Override protected void onDraw(Canvas c){p.setColor(BG);float step=dp(13),r=dp(4);for(float x=step/2;x<getWidth();x+=step)c.drawCircle(x,getHeight(),r,p);}
   };paper.addView(edge,new LinearLayout.LayoutParams(-1,dp(9)));
+  share.setOnClickListener(v->{
+   if(receiptShareBusy)return;
+   Movie current=savedById(m.id);if(current==null||!"receipt".equals(stage)||!m.id.equals(receiptId))return;
+   receiptShareBusy=true;share.setEnabled(false);
+   String plain=ReceiptFormat.shareText(current.title,current.date,current.minute,current.location,current.tickets);
+   ReceiptSharing.share(this,paper,current.title,plain,receiptSharePool,()->"receipt".equals(stage)&&m.id.equals(receiptId),()->{
+    receiptShareBusy=false;share.setEnabled(true);
+    // Metadata can refresh the receipt while the PNG is being written.
+    View latest=root.findViewWithTag("receipt-share-button");if(latest!=null)latest.setEnabled(true);
+   });
+  });
+  share.setTag("receipt-share-button");
   space(outer,16);
   TextView change=button("Change showtime",false,()->{Movie current=savedById(receiptId);if(current!=null)openSaved(current);});outer.addView(change,new LinearLayout.LayoutParams(width,-2));
   final ScrollView shown=receiptView;int restore=receiptScroll;shown.post(()->shown.scrollTo(0,restore));
@@ -1171,5 +1188,5 @@ public class MainActivity extends Activity {
    default:super.onBackPressed();
   }
  }
- @Override protected void onDestroy(){if(genreMenu!=null)genreMenu.dismiss();foreground=false;importToken++;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);imageLoader.close();pool.shutdownNow();artPool.shutdownNow();coverPool.shutdownNow();metadataPool.shutdownNow();coverQueue.clear();browserCover=null;destroyCoverBrowser();clockHandler.removeCallbacksAndMessages(null);if(artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}super.onDestroy();}
+ @Override protected void onDestroy(){if(genreMenu!=null)genreMenu.dismiss();foreground=false;importToken++;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);imageLoader.close();receiptSharePool.shutdown();pool.shutdownNow();artPool.shutdownNow();coverPool.shutdownNow();metadataPool.shutdownNow();coverQueue.clear();browserCover=null;destroyCoverBrowser();clockHandler.removeCallbacksAndMessages(null);if(artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}super.onDestroy();}
 }
