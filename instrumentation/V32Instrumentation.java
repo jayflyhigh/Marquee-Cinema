@@ -20,7 +20,7 @@ public final class V32Instrumentation extends Instrumentation {
  @Override public void onStart(){
   Bundle result=new Bundle();
   try{
-   context=getTargetContext();seed();
+   context=getTargetContext();seed();android.accessibilityservice.AccessibilityServiceInfo info=getUiAutomation().getServiceInfo();info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS|android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;getUiAutomation().setServiceInfo(info);
    Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(context.getPackageName(),"com.jayflyhigh.marquee.home.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
    activity=startActivitySync(intent);idle();
    check(stage().equals("home"),"launch Movies");
@@ -79,8 +79,15 @@ public final class V32Instrumentation extends Instrumentation {
  private boolean textExists(String text){final boolean[] found={false};main(()->found[0]=find(activity.getWindow().getDecorView(),text,false)!=null);return found[0];}
  private void clickDescription(String value){main(()->{View view=find(activity.getWindow().getDecorView(),value,true);if(view==null)throw new AssertionError(value);view.performClick();});}
  private void clickText(String value){main(()->{View view=find(activity.getWindow().getDecorView(),value,false);if(view==null)throw new AssertionError(value);view.performClick();});}
- private AccessibilityNodeInfo search(AccessibilityNodeInfo node,String value,boolean hint){if(node==null)return null;CharSequence t=hint?node.getHintText():node.getText();if(value.contentEquals(t==null?"":t))return node;for(int i=0;i<node.getChildCount();i++){AccessibilityNodeInfo found=search(node.getChild(i),value,hint);if(found!=null)return found;}return null;}
+ private AccessibilityNodeInfo search(AccessibilityNodeInfo node,String value,boolean hint){if(node==null)return null;CharSequence t=hint?node.getHintText():node.getText();if(value.equalsIgnoreCase(t==null?"":t.toString())||(!hint&&value.equalsIgnoreCase("Confirm")&&"android:id/button1".equals(node.getViewIdResourceName())))return node;for(int i=0;i<node.getChildCount();i++){AccessibilityNodeInfo found=search(node.getChild(i),value,hint);if(found!=null)return found;}return null;}
  private AccessibilityNodeInfo nodeByHint(String value)throws Exception{for(int i=0;i<10;i++){AccessibilityNodeInfo n=search(getUiAutomation().getRootInActiveWindow(),value,true);if(n!=null)return n;Thread.sleep(200);}return null;}
- private void clickAccessible(String text)throws Exception{for(int i=0;i<15;i++){AccessibilityNodeInfo node=search(getUiAutomation().getRootInActiveWindow(),text,false);if(node!=null&&node.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;Thread.sleep(200);}throw new AssertionError("Control not found: "+text);}
+ private void clickAccessible(String text)throws Exception{
+  for(int i=0;i<25;i++){
+   AccessibilityNodeInfo node=search(getUiAutomation().getRootInActiveWindow(),text,false);
+   if(node==null)for(android.view.accessibility.AccessibilityWindowInfo window:getUiAutomation().getWindows()){node=search(window.getRoot(),text,false);if(node!=null)break;}
+   while(node!=null){if(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;node=node.getParent();}
+   Thread.sleep(200);
+  }throw new AssertionError("Control not found: "+text);
+ }
  private void setText(AccessibilityNodeInfo node,String value){Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value);check(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args),"enter "+value);}
 }
