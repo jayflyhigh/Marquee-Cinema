@@ -21,11 +21,13 @@ jobs:
           packages: "platform-tools platforms;android-36 build-tools;36.0.0"
       - name: Compile and run regression tests
         run: bash build.sh
+      - name: Stage verified APK
+        run: cp ../Marquee-Cinema-v3.2-development.apk build/Marquee-Cinema-v3.2-development.apk
       - name: Verify and upload development APK
         uses: actions/upload-artifact@v4
         with:
           name: Marquee-Cinema-v3.2-development
-          path: ../Marquee-Cinema-v3.2-development.apk
+          path: build/Marquee-Cinema-v3.2-development.apk
           if-no-files-found: error
   android-device:
     runs-on: ubuntu-24.04
