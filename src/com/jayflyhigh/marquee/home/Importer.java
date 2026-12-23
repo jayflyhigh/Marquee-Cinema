@@ -13,7 +13,7 @@ import java.util.regex.*;
 
 public class Importer {
  private final Context context;
- final List<ShareImport.Film> choices=new ArrayList<>();
+
  public Importer(Context c){context=c.getApplicationContext();}
  static final String UA="Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
  static final String[] GENRES=("Action|Adventure|Animation|Anime|Anthology|Art House|Biography|Black Comedy|Buddy|Children|Christmas|Classic|Comedy|Coming of Age|Concert|Costume Drama|Courtroom|Crime|Cult|Cyberpunk|Dance|Dark Comedy|Disaster|Documentary|Drama|Dystopian|Epic|Experimental|Family|Fantasy|Faith-Based|Film Noir|Found Footage|Gangster|Gothic|Historical|Historical Fiction|History|Holiday|Horror|Independent|Legal|LGBTQ+|Martial Arts|Medical|Military|Mockumentary|Monster|Music|Musical|Mystery|Nature|Neo-Noir|Noir|Paranormal|Period Drama|Political|Post-Apocalyptic|Psychological|Psychological Horror|Psychological Thriller|Road Movie|Romance|Romantic Comedy|Romantic Drama|Satire|Science Fiction|Short Film|Silent Film|Slasher|Space|Sport|Spy|Steampunk|Stop Motion|Superhero|Supernatural|Survival|Suspense|Teen|Thriller|Time Travel|Tragedy|True Crime|Vampire|War|Western|Zombie").split("\\|");
@@ -129,8 +129,9 @@ public class Importer {
   byte[] data=NetworkSafety.download(url,UA,"application/json",350000,3000);
   JSONArray entries=new JSONObject(new String(data,"UTF-8")).optJSONArray("d");
   if(entries==null)return null;
+  List<ShareImport.Film> choices=new ArrayList<>();
   Set<String> ids=new HashSet<>();
-  for(int i=0;i<entries.length()&&choices.size()<8;i++){
+  for(int i=0;i<entries.length()&&choices.size()<20;i++){
    JSONObject entry=entries.optJSONObject(i);if(entry==null)continue;
    String id=entry.optString("id"),title=entry.optString("l").trim(),year=entry.optString("y");
    String type=entry.optString("qid",entry.optString("q"));
@@ -155,7 +156,7 @@ public class Importer {
   return draft;
  }
  public Movie run(String raw){
-  String link=findUrl(raw);Movie m=sharedDraft(raw);choices.clear();
+  String link=findUrl(raw);Movie m=sharedDraft(raw);
   if(m.searchOrigin)m.title=ShareImport.fallback(link,raw);
   URLs imgs=new URLs();Document d=null;String resolved=link;
   boolean verified=false;String target=ShareImport.target(link);if(!target.isEmpty())try{d=safeDocument(target,UA,3500000,m);resolved=d.location();String query=queryTitle(resolved,raw);if(m.title.isEmpty()&&!query.isEmpty()&&MovieTitle.searchLink(resolved))m.title=ShareImport.fallback(resolved,raw);if(m.release.isEmpty())m.release=sharedYear(resolved,raw);String host=MovieTitle.host(resolved);
@@ -163,8 +164,16 @@ public class Importer {
    else if(MovieTitle.searchLink(resolved)){
     m.searchOrigin=true;
     String entity=ShareImport.selectedTitle(d,m.release);
+    String original=m.title;
     if(!entity.isEmpty()){m.title=entity;verified=true;}
     verified=google(d,m,imgs)||verified;
+    if(verified&&!ShareImport.compatibleRelease(original,m.title,m.release)){
+     m=sharedDraft(raw);m.searchOrigin=true;m.title=original;verified=false;imgs=new URLs();
+    }
+    if(!verified){
+     String[] linked=ShareImport.filmResult(d,original,m.release);
+     if(linked!=null)return fromFilm(new ShareImport.Film(linked[0],linked[1],linked[2]),raw);
+    }
    }
    else{
     // Use film-specific page identity instead of the browser share headline.
@@ -202,6 +211,9 @@ public class Importer {
    String original=m.title;
    if(!verified)m.title=hint;
    verified=google(search,m,imgs)||verified;
+   if(verified&&!ShareImport.compatibleRelease(original,m.title,m.release)){
+    m=sharedDraft(raw);m.searchOrigin=true;verified=false;imgs=new URLs();
+   }
    if(!verified){
     m.title=original;
     String[] film=ShareImport.filmResult(search,original,m.release);
@@ -215,7 +227,8 @@ public class Importer {
    Document catalog=get(TmdbPosters.searchUrl(ShareImport.catalogQuery(m.title)));
    TmdbPosters.Match match=TmdbPosters.searchMatch(catalog,m.title,m.release);
    if(match==null)match=TmdbPosters.searchMatch(catalog,hint,m.release);
-   if(match!=null){
+   if(match!=null&&ShareImport.compatibleRelease(m.title,match.title,match.year)
+      &&(m.release.isEmpty()||match.year.isEmpty()||PosterSearch.releaseYear("",m.release).equals(match.year))){
     m.title=match.title;m.release=choose(match.year,m.release);verified=true;
     if(MovieDetails.hasDescription(match.overview))m.description=match.overview;
    }

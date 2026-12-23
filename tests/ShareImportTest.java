@@ -44,7 +44,7 @@ public class ShareImportTest {
   check(ShareImport.catalogQuery("Dune 2021").equals("Dune"),"search without year, match with year");
   String result="<a href='https://www.imdb.com/title/tt1160419/'><h3>Dune (2021) - IMDb</h3></a>";
   String remake="<a href='https://www.imdb.com/title/tt0087182/'><h3>Dune (1984) - IMDb</h3></a>";
-  check(ShareImport.filmResult(Jsoup.parse(result+remake,google),"Dune","")==null,"ambiguous remakes");
+  check(ShareImport.filmResult(Jsoup.parse(result+remake,google),"Dune","")[2].equals("tt1160419"),"prefer first matching Google movie");
   check(ShareImport.filmResult(Jsoup.parse(result+remake,google),"Dune 2021","")[2].equals("tt1160419"),"release year identifies remake");
   check(ShareImport.filmResult(Jsoup.parse(result,google),"Other movie","")==null,"unrelated film rejected");
   check(ShareImport.filmResult(Jsoup.parse(result,google),"Dune","1984")==null,"wrong release rejected");
@@ -63,7 +63,7 @@ public class ShareImportTest {
   var films=new java.util.ArrayList<ShareImport.Film>();
   films.add(new ShareImport.Film("Dune","1984","tt0087182"));
   films.add(new ShareImport.Film("Dune","2021","tt1160419"));
-  check(ShareImport.matchFilm(films,"Dune","")==null,"ask which remake");
+  check(ShareImport.matchFilm(films,"Dune","")==films.get(0),"same title uses catalog relevance order");
   check(ShareImport.matchFilm(films,"Dune 2021","")==films.get(1),"year in search");
   check(ShareImport.matchFilm(films,"dune movie","1984")==films.get(0),"year in metadata");
   check(ShareImport.matchFilm(films,"a movie about sand","")==null,"never use free text");
@@ -71,6 +71,15 @@ public class ShareImportTest {
   check(ShareImport.matchFilm(films,"the lego movie","").title.equals("The LEGO Movie"),"catalog casing and suffix");
   films.add(new ShareImport.Film("Back to the Future","1985","tt0088763"));
   check(ShareImport.matchFilm(films,ShareImport.fallback(messy,messy),"1985").title.equals("Back to the Future"),"only the actual film name");
+  check(ShareImport.matchFilm(films,"Dune 1984","")==films.get(0),"older remake selected by year");
+  check(ShareImport.matchFilm(films,"Dune 1999","")==null,"no wrong-year fallback");
+  check(ShareImport.matchFilm(films,"Dune","2021")==films.get(1),"year outranks list order");
+  check(ShareImport.matchFilm(films,"Dune Part Two","")==null,"do not substitute the original");
+  films.add(new ShareImport.Film("Blade Runner 2049","2017","tt1856101"));
+  check(ShareImport.matchFilm(films,"Blade Runner 2049","")==films.get(4),"numeric title preserved");
+  films.add(new ShareImport.Film("The Batman","2022","tt1877830"));
+  check(ShareImport.matchFilm(films,"batman","2022")==films.get(5),"missing article");
+  check(!ShareImport.compatibleRelease("Dune 1984","Dune","2021"),"reject conflicting Google panel");
   System.out.println("Browser, Google, shared subject, redirect and year checks passed.");
  }
 }

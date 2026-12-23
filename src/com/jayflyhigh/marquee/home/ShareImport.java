@@ -47,18 +47,28 @@ public final class ShareImport {
   public final String title,year,id;
   public Film(String title,String year,String id){this.title=title;this.year=year;this.id=id;}
  }
+ // Treat a trailing year as a qualifier only if it isn't part of the actual title.
+ public static boolean compatibleRelease(String hint,String title,String release){
+  if(PosterSearch.catalogTitleEquals(hint,title))return true;
+  Matcher y=Pattern.compile("(?i)\\s+((?:19|20)\\d{2})(?:\\s+(?:movie|film))?$").matcher(hint);
+  String actual=PosterSearch.releaseYear("",release);
+  return !y.find()||actual.isEmpty()||actual.equals(y.group(1));
+ }
  public static Film matchFilm(List<Film> films,String hint,String release){
-  String year=PosterSearch.releaseYear("",release);
-  Film best=null;int score=0;boolean ambiguous=false;
+  String year=PosterSearch.releaseYear("",release),plain=lookupTitle(hint);
+  Film best=null;int score=0;
   for(Film film:films){
    if(!year.isEmpty()&&!year.equals(film.year))continue;
-   int rank=PosterSearch.catalogTitleEquals(hint,film.title)?3:
-     PosterSearch.catalogTitleEquals(hint,film.title+" "+film.year)?2:
-     PosterSearch.catalogTitleEquals(lookupTitle(hint),film.title)?1:0;
-   if(rank>score){best=film;score=rank;ambiguous=false;}
-   else if(rank>0&&rank==score&&!film.id.equals(best.id))ambiguous=true;
+   if(!compatibleRelease(hint,film.title,film.year))continue;
+   int rank=PosterSearch.catalogTitleEquals(hint,film.title)?6:
+     PosterSearch.catalogTitleEquals(plain,film.title+" "+film.year)?5:
+     PosterSearch.catalogTitleEquals(plain,film.title)?4:
+     PosterSearch.catalogTitleEquals("The "+plain,film.title)?3:
+     CoverSearch.movieAliasMatches(plain,film.title)?2:0;
+   // Both providers return results in relevance order. Keep the first equal match.
+   if(rank>score){best=film;score=rank;}
   }
-  return ambiguous?null:best;
+  return best;
  }
  private static String cleanQuery(String query){
   String clean=MovieTitle.clean(query,"https://www.google.com/search")
@@ -97,22 +107,17 @@ public final class ShareImport {
  }
  // Use only a matching film result with a stable IMDb ID and release year.
  public static String[] filmResult(org.jsoup.nodes.Document page,String hint,String release){
-  String[] found=null;
-  String year=PosterSearch.releaseYear("",release);
+  List<Film> found=new ArrayList<>();
   for(org.jsoup.nodes.Element a:page.select("a[href]:has(h3)")){
    String url=target(a.absUrl("href"));
    Matcher id=Pattern.compile("^https://(?:(?:www|m)\\.)?imdb\\.com/title/(tt\\d+)/?(?:[?#].*)?$").matcher(url);
    if(!id.matches())continue;
    String heading=a.selectFirst("h3").text();
    String name=MovieTitle.clean(heading,url),actual=MovieTitle.year(heading,url,"");
-   if(actual.isEmpty()||!year.isEmpty()&&!year.equals(actual))continue;
-   String plain=lookupTitle(hint);
-   if(!PosterSearch.catalogTitleEquals(hint,name)&&!PosterSearch.catalogTitleEquals(plain,name)
-     &&!PosterSearch.catalogTitleEquals(plain,name+" "+actual))continue;
-   if(found!=null&&!found[2].equals(id.group(1)))return null;
-   found=new String[]{name,actual,id.group(1)};
+   if(!actual.isEmpty()&&!name.isEmpty())found.add(new Film(name,actual,id.group(1)));
   }
-  return found;
+  Film best=matchFilm(found,hint,release);
+  return best==null?null:new String[]{best.title,best.year,best.id};
  }
  private static String candidate(String shared,String link){
   for(String line:caption(shared).split("[\\r\\n]+")){

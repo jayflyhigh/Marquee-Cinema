@@ -688,7 +688,7 @@ public class MainActivity extends Activity {
       Object decoded=new JSONTokener(value).nextValue();
       if(decoded instanceof String&&url.equals(web.getUrl())){
        GooglePanel panel=GooglePanel.read((String)decoded,url,local.release);
-       if(panel!=null){
+       if(panel!=null&&ShareImport.compatibleRelease(ShareImport.title(local.link,raw),panel.title,panel.details.release)){
         // Give lazy facts and artwork one more render pass before proceeding.
         if(++samples>=2||(!panel.poster.isEmpty()&&!panel.details.needsMore())){
          Movie result=Importer.sharedDraft(raw);result.title=panel.title;
@@ -736,31 +736,17 @@ public class MainActivity extends Activity {
    runOnUiThread(()->{
     if(token!=importToken||isFinishing()||isDestroyed()||!"import".equals(stage))return;
     Runnable deliver=()->{
-     if(result.title.isEmpty()&&(result.searchOrigin||local.searchOrigin))showFilmMatches(raw,token,importer.choices);
-     else finishImport(token,result);
+     if(result.title.isEmpty()){
+      importToken++;home();toast("Couldn’t identify this movie. Share its movie page or include the release year.");
+      return;
+     }
+     finishImport(token,result);
     };
     if(reader!=null&&reader.current())reader.fallback=deliver;else deliver.run();
    });
   });
   // Only a direct movie caption can bypass a slow page. Never race a query against its result.
   if(page.isEmpty()&&!local.searchOrigin&&!local.title.isEmpty())clockHandler.postDelayed(()->finishImport(token,local),3500);
- }
- private void showFilmMatches(String raw,int token,List<ShareImport.Film> choices){
-  start("import");titleBar("Import movie",()->{importToken++;home();});
-  LinearLayout box=vertical();pad(box,20,12,20,24);
-  add(box,text(choices.isEmpty()?"No movie matched":"Choose your movie",22,WHITE,true));space(box,12);
-  if(choices.isEmpty()){
-   add(box,text("The shared search didn’t identify a movie. Try again or share the movie card from Google.",15,MUTED,false));
-   space(box,16);
-  }
-  for(ShareImport.Film film:choices){
-   menuItem(box,"poster",film.title,film.year,ACCENT,()->finishImport(token,Importer.fromFilm(film,raw)));
-  }
-  space(box,8);add(box,button("Try again",choices.isEmpty(),()->importMovie(raw)));
-  space(box,10);add(box,button("Enter movie manually",false,()->{
-   Movie manual=Importer.sharedDraft(raw);manual.title="";finishImport(token,manual);
-  }));
-  root.addView(scroller(box),new LinearLayout.LayoutParams(-1,0,1));
  }
  private void finishImport(int token,Movie result){
   if(token!=importToken||isFinishing()||isDestroyed()||!"import".equals(stage))return;
