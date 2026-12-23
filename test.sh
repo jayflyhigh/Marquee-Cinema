@@ -63,3 +63,6 @@ java -cp build/tests com.jayflyhigh.marquee.home.V32RegressionTest
 
 javac -d build/tests src/com/jayflyhigh/marquee/home/PosterZoomGeometry.java tests/PosterZoomGeometryTest.java
 java -cp build/tests com.jayflyhigh.marquee.home.PosterZoomGeometryTest
+
+javac -d build/tests src/com/jayflyhigh/marquee/home/ReceiptExportLayout.java tests/ReceiptExportLayoutTest.java
+java -cp build/tests com.jayflyhigh.marquee.home.ReceiptExportLayoutTest

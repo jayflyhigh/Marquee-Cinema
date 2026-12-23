@@ -35,6 +35,11 @@ public class ReceiptFormatTest {
   check(shared.contains("Location: Bedroom")&&shared.contains("2 × Adult")&&shared.contains("1 × Child")&&!shared.contains("Senior")&&shared.contains("3 tickets"),"Share screening location and exact ticket breakdown");
   String unavailable=ReceiptFormat.shareText("Old receipt","2025-01-02",0,"",null);
   check(unavailable.contains("Thursday, January 2, 2025")&&unavailable.contains("12:00 AM")&&unavailable.contains("Location not set"),"Past and incomplete receipts can be shared");
+  String email=ReceiptFormat.shareHtml("A < B & \"C\"","2027-03-05",1277,"Living <Room>",new int[]{2,1,0});
+  check(email.contains("A &lt; B &amp; &quot;C&quot;")&&email.contains("Living &lt;Room&gt;")&&!email.contains("<Room>"),"Email escapes all user-entered text");
+  check(email.contains("MARQUEE CINEMA")&&email.contains("Friday, March 5, 2027")&&email.contains("9:17 PM")&&email.contains("2 × Adult")&&email.contains("3 tickets"),"Styled email preserves screening details");
+  check(email.contains("max-width:560px")&&!email.contains("<img"),"Email has responsive self-contained markup without external content");
+  check(ReceiptFormat.shareSubject("Example\nMovie","2027-03-05",1277).contains("Example Movie | Marquee Cinema"),"Email subject contains no title line breaks");
   System.out.println(checks+" receipt data formatting checks passed.");
  }
 }

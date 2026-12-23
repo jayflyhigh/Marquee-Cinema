@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
   clockHandler.postDelayed(this,needs?1000:10000);
  }};
  @Override public void onCreate(Bundle state){
-  super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);prefs=getSharedPreferences("marquee",MODE_PRIVATE);load();homePosition=prefs.getInt("homePosition",0);homeOffset=prefs.getInt("homeOffset",0);homeGenre=activeGenre;if(state==null)state=restoreDraft();
+  super.onCreate(state);SafeArea.configure(getWindow());getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);prefs=getSharedPreferences("marquee",MODE_PRIVATE);load();homePosition=prefs.getInt("homePosition",0);homeOffset=prefs.getInt("homeOffset",0);homeGenre=activeGenre;if(state==null)state=restoreDraft();
   pendingReminderId=state==null?"":state.getString("pendingReminderId","");metadataFollowId=state==null?"":state.getString("metadataFollowId","");lastExactPermission=MovieReminders.exactAllowed(this);scheduleCleanup();
   if(state!=null&&state.containsKey("receiptId")){Movie saved=savedById(state.getString("receiptId",""));if(saved!=null){receiptScroll=state.getInt("receiptScroll",0);renderReceipt(saved);return;}}
   if(state!=null&&state.containsKey("draft"))try{returnReceiptId=state.getString("returnReceiptId","");draft=new Movie(new JSONObject(state.getString("draft")));day=LocalDate.parse(state.getString("day"));if(day.isBefore(LocalDate.now()))day=LocalDate.now();location=state.getString("location",LocationChoices.first(locations));selectedMinute=state.getInt("minute",-1);showPm=state.getBoolean("showPm",Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now()));counts=state.getIntArray("counts");if(counts==null)counts=new int[]{0,0,0};showScroll=state.getInt("scroll",0);pendingImage=state.getString("pendingImage","poster");requestArtwork(draft,false);if("tickets".equals(state.getString("stage"))&&selectedMinute>=0)tickets();else showtimes();handleIntent(getIntent());return;}catch(Exception ignored){}
@@ -143,8 +143,8 @@ public class MainActivity extends Activity {
  private TextView iconButton(String s,String desc,Runnable a){TextView t=text(s,26,WHITE,false);t.setGravity(Gravity.CENTER);t.setMinWidth(dp(44));t.setMinHeight(dp(44));t.setContentDescription(desc);t.setOnClickListener(v->a.run());t.setFocusable(true);return t;}
  private void refreshHomeRows(){if(homeListView!=null&&homeListView.getAdapter() instanceof BaseAdapter)((BaseAdapter)homeListView.getAdapter()).notifyDataSetChanged();}
  private void rememberHome(){if(homeListView!=null){homePosition=homeListView.getFirstVisiblePosition();View first=homeListView.getChildAt(0);homeOffset=first==null?0:first.getTop()-homeListView.getPaddingTop();prefs.edit().putInt("homePosition",homePosition).putInt("homeOffset",homeOffset).apply();}}
- private void start(String state){if("home".equals(stage)&&homeListView!=null)rememberHome();if(!"home".equals(state)&&genreMenu!=null)genreMenu.dismiss();if(!"artwork".equals(state)&&artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}stage=state;persistDraft();root=vertical();root.setBackgroundColor(BG);FrameLayout container=new FrameLayout(this);if(coverWeb!=null){if(coverWeb.getParent() instanceof ViewGroup)((ViewGroup)coverWeb.getParent()).removeView(coverWeb);container.addView(coverWeb,new FrameLayout.LayoutParams(-1,-1));}container.addView(root,new FrameLayout.LayoutParams(-1,-1));setContentView(container);
-  container.setOnApplyWindowInsetsListener((v,insets)->{if(Build.VERSION.SDK_INT>=35){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());root.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,ime.bottom));}return insets;});container.requestApplyInsets();if(!"showtimes".equals(state)){showView=null;timeContent=null;}if(!"receipt".equals(state))receiptView=null;if(!"home".equals(state))homeListView=null;}
+ private void start(String state){if("home".equals(stage)&&homeListView!=null)rememberHome();if(!"home".equals(state)&&genreMenu!=null)genreMenu.dismiss();if(!"artwork".equals(state)&&artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}stage=state;persistDraft();root=vertical();root.setBackgroundColor(BG);FrameLayout container=new FrameLayout(this);if(coverWeb!=null){if(coverWeb.getParent() instanceof ViewGroup)((ViewGroup)coverWeb.getParent()).removeView(coverWeb);container.addView(coverWeb,new FrameLayout.LayoutParams(-1,-1));}container.addView(root,new FrameLayout.LayoutParams(-1,-1));SafeArea.attach(container,root);setContentView(container);
+  container.requestApplyInsets();if(!"showtimes".equals(state)){showView=null;timeContent=null;}if(!"receipt".equals(state))receiptView=null;if(!"home".equals(state))homeListView=null;}
  private ScrollView scroller(LinearLayout content){ScrollView s=new ScrollView(this);s.setClipToPadding(false);s.setVerticalScrollBarEnabled(false);s.setFillViewport(false);s.addView(content,new ScrollView.LayoutParams(-1,-2));return s;}
  private void titleBar(String title,Runnable back){LinearLayout row=horizontal();pad(row,12,8,16,8);if(back!=null)row.addView(iconButton("‹","Back",back),new LinearLayout.LayoutParams(dp(44),dp(48)));row.addView(text(title,28,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));add(root,row);}
  private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
@@ -356,7 +356,7 @@ public class MainActivity extends Activity {
   bar.addView(iconButton("⋯","Movie options",()->{Movie current=savedById(receiptId);if(current!=null)savedMenu(current);}),new LinearLayout.LayoutParams(dp(48),dp(48)));add(root,bar);
   LinearLayout outer=vertical();outer.setGravity(Gravity.CENTER_HORIZONTAL);pad(outer,16,8,16,30);
   receiptView=scroller(outer);root.addView(receiptView,new LinearLayout.LayoutParams(-1,0,1));
-  int width=Math.max(1,Math.min(dp(520),getResources().getDisplayMetrics().widthPixels-dp(32)));
+  int width=Math.max(1,Math.min(dp(520),SafeArea.contentWidth(this)-dp(32)));
   LinearLayout paper=vertical();paper.setBackground(shape(RECEIPT_PAPER,12,0));paper.setElevation(dp(3));paper.setClipChildren(false);
   outer.addView(paper,new LinearLayout.LayoutParams(width,-2));
   LinearLayout body=vertical();pad(body,19,20,19,8);add(paper,body);
@@ -428,7 +428,9 @@ public class MainActivity extends Activity {
    Movie current=savedById(m.id);if(current==null||!"receipt".equals(stage)||!m.id.equals(receiptId))return;
    receiptShareBusy=true;share.setEnabled(false);
    String plain=ReceiptFormat.shareText(current.title,current.date,current.minute,current.location,current.tickets);
-   ReceiptSharing.share(this,paper,current.title,plain,receiptSharePool,()->"receipt".equals(stage)&&m.id.equals(receiptId),()->{
+   String styled=ReceiptFormat.shareHtml(current.title,current.date,current.minute,current.location,current.tickets);
+   String subject=ReceiptFormat.shareSubject(current.title,current.date,current.minute);
+   ReceiptSharing.share(this,paper,poster,current.poster,subject,plain,styled,receiptSharePool,()->"receipt".equals(stage)&&m.id.equals(receiptId),()->{
     receiptShareBusy=false;share.setEnabled(true);
     // Metadata can refresh the receipt while the PNG is being written.
     View latest=root.findViewWithTag("receipt-share-button");if(latest!=null)latest.setEnabled(true);

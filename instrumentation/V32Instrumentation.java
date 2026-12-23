@@ -30,6 +30,7 @@ public final class V32Instrumentation extends Instrumentation {
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);idle();
    clickDescription("Open Fixture 0 receipt");idle();check(stage().equals("receipt"),"ticket opens receipt");
    check(textExists("Receipt"),"receipt title");
+   receiptSafeArea();
    shareReceipt();
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();check(stage().equals("home"),"receipt back returns home");check("Drama".equals(field(activity,"activeGenre")),"genre preserved");
    clickDescription("Open Fixture 0 receipt");idle();clickText("Change showtime");idle();check(stage().equals("showtimes"),"ticket editor");
@@ -87,6 +88,26 @@ public final class V32Instrumentation extends Instrumentation {
    result.putString("stream","\n"+checks+" Marquee Android device checks passed.\n");finish(Activity.RESULT_OK,result);
   }catch(Throwable t){result.putString("stream","\nFAILED: "+android.util.Log.getStackTraceString(t)+"\n");finish(Activity.RESULT_CANCELED,result);}
  }
+ /** Explicitly emulate a large camera cutout and keyboard inset on the receipt view. */
+ private void receiptSafeArea()throws Exception{
+  if(Build.VERSION.SDK_INT<30)return;
+  main(()->{try{
+   View content=(View)field(activity,"root");
+   View container=(View)content.getParent();
+   WindowInsets simulated=new WindowInsets.Builder()
+     .setInsetsIgnoringVisibility(WindowInsets.Type.systemBars(),Insets.of(12,90,16,32))
+     .setDisplayCutout(new DisplayCutout(new Rect(20,130,24,0),java.util.Collections.singletonList(new Rect(0,0,120,130))))
+     .setInsets(WindowInsets.Type.ime(),Insets.of(0,0,0,300))
+     .setVisible(WindowInsets.Type.ime(),true).build();
+   container.dispatchApplyWindowInsets(simulated);
+   check(content.getPaddingTop()>=130&&content.getPaddingLeft()>=20&&content.getPaddingRight()>=24,"receipt respects camera cutout on all screen edges");
+   check(content.getPaddingBottom()>=300,"receipt respects keyboard and navigation safe area");
+   WindowInsets real=container.getRootWindowInsets();
+   if(real!=null)container.dispatchApplyWindowInsets(real);
+   container.requestApplyInsets();
+  }catch(Exception e){throw new RuntimeException(e);}});
+  idle();
+ }
  /** Intercept the system chooser and verify the actual shared receipt payload. */
  private void shareReceipt()throws Exception{
   final java.util.concurrent.atomic.AtomicReference<Intent> outgoing=new java.util.concurrent.atomic.AtomicReference<>();
@@ -118,7 +139,18 @@ public final class V32Instrumentation extends Instrumentation {
    BitmapFactory.Options size=new BitmapFactory.Options();size.inJustDecodeBounds=true;
    try(InputStream stream=context.getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(stream,null,size);}
    check("image/png".equals(size.outMimeType)&&size.outWidth>0&&size.outHeight>0,"shared PNG is readable");
-   check(Math.abs(size.outHeight/(float)size.outWidth-paperSize[1]/(float)paperSize[0])<.04f,"entire receipt exported, including scrolled-off content");
+   int frame=Math.round(size.outWidth*.04f/1.08f);
+   check(frame>0&&Math.abs((size.outHeight-2f*frame)/(size.outWidth-2f*frame)-paperSize[1]/(float)paperSize[0])<.04f,"entire receipt exported with intentional four-sided border");
+   check(size.outWidth>paperSize[0],"premium export has higher resolution than on-screen receipt");
+   BitmapFactory.Options previewOptions=new BitmapFactory.Options();previewOptions.inSampleSize=4;
+   try(InputStream stream=context.getContentResolver().openInputStream(uri)){
+    Bitmap preview=BitmapFactory.decodeStream(stream,null,previewOptions);
+    check(preview!=null&&preview.getPixel(0,0)==0xff101216,"export contains a clean frame, no phone UI or notch");
+    if(preview!=null)preview.recycle();
+   }
+   String rich=send.getStringExtra(Intent.EXTRA_HTML_TEXT);
+   check(rich!=null&&rich.contains("MARQUEE CINEMA")&&rich.contains("Fixture 0")&&rich.contains("3:00 PM")&&rich.contains("Living Room"),"styled email body preserves movie and screening details");
+   check(send.getStringExtra(Intent.EXTRA_SUBJECT).contains("Fixture 0 | Marquee Cinema"),"polished email subject populated");
    boolean readOnly=false;try(android.os.ParcelFileDescriptor fd=context.getContentResolver().openFileDescriptor(uri,"w")){}catch(FileNotFoundException|SecurityException e){readOnly=true;}
    check(readOnly,"receipt provider rejects writes");
    check("receipt".equals(stage()),"sharing does not navigate away from receipt");
