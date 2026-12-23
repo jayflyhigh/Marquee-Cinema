@@ -34,6 +34,7 @@ public final class V32Instrumentation extends Instrumentation {
    shareReceipt();
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();check(stage().equals("home"),"receipt back returns home");check("Drama".equals(field(activity,"activeGenre")),"genre preserved");
    clickDescription("Open Fixture 0 receipt");idle();clickText("Change showtime");idle();check(stage().equals("showtimes"),"ticket editor");
+   main(()->{try{TextView selector=(TextView)field(activity,"dateBtn");check(selector.getLayout()!=null&&selector.getLayout().getHeight()<=selector.getHeight()-selector.getPaddingTop()-selector.getPaddingBottom(),"full date selector text fits");}catch(Exception e){throw new RuntimeException(e);}});
    main(()->{try{invoke(activity,"customTime",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
    clickAccessible("Enter time with keyboard");idle();
    AccessibilityNodeInfo hour=nodeByHint("Hour"),minute=nodeByHint("Minute");
@@ -69,7 +70,16 @@ public final class V32Instrumentation extends Instrumentation {
    check(originalSaved!=null&&originalSaved.getInt("minute")==originalMinute,"original screening time preserved");
    check(additional!=null&&additional.getInt("minute")==1277,"second screening has independent ID and time");
    // Validate portable archive round trip without leaving the test device.
-   ClassLoader loader=activity.getClassLoader();Class<?> backup=loader.loadClass("com.jayflyhigh.marquee.home.BackupArchive");
+   ClassLoader loader=activity.getClassLoader();
+   Class<?> movieType=loader.loadClass("com.jayflyhigh.marquee.home.Movie");
+   Object fixture=movieType.getConstructor(JSONObject.class).newInstance(original);
+   Class<?> pictureType=loader.loadClass("com.jayflyhigh.marquee.home.TicketNotificationImage");
+   Method render=pictureType.getDeclaredMethod("render",movieType,String.class);render.setAccessible(true);
+   Bitmap ticket=(Bitmap)render.invoke(null,fixture,"3:00 PM");
+   check(ticket!=null&&ticket.getWidth()==640&&ticket.getHeight()==360,"wide lock-screen ticket image");
+   check(ticket.getPixel(210,52)==0xfff6ecda&&ticket.getPixel(6,306)==0xff101216,"ticket paper and perforation");
+   ticket.recycle();
+   Class<?> backup=loader.loadClass("com.jayflyhigh.marquee.home.BackupArchive");
    ByteArrayOutputStream bytes=new ByteArrayOutputStream();SharedPreferences prefs=context.getSharedPreferences("marquee",0);
    Method export=backup.getDeclaredMethod("exportTo",Context.class,OutputStream.class,String.class,String.class,String.class);export.setAccessible(true);
    export.invoke(null,context,bytes,films.toString(),prefs.getString("genres","[]"),prefs.getString("locations","[]"));

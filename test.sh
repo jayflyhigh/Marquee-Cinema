@@ -66,3 +66,7 @@ java -cp build/tests com.jayflyhigh.marquee.home.PosterZoomGeometryTest
 
 javac -d build/tests src/com/jayflyhigh/marquee/home/ReceiptExportLayout.java tests/ReceiptExportLayoutTest.java
 java -cp build/tests com.jayflyhigh.marquee.home.ReceiptExportLayoutTest
+
+# Browser and Google app shares use one origin-independent identity parser.
+javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/ShareImport.java tests/ShareImportTest.java
+java -cp build/tests:libs/jsoup-1.24.1.jar ShareImportTest

@@ -128,6 +128,7 @@ public final class MovieReminders {
   if(manager.getNotificationChannel(id)==null){
    NotificationChannel ch=new NotificationChannel(id,"Showtimes · "+soundName(c,m.reminderSound),NotificationManager.IMPORTANCE_HIGH);
    ch.setDescription("Movie showtime reminder alarms");
+   ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
    ch.enableVibration(true);
    ch.setSound(uri,new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
    manager.createNotificationChannel(ch);
@@ -142,9 +143,18 @@ public final class MovieReminders {
   String time=Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a",Locale.US));
   String detail=LocationChoices.label(m.location)+" · "+time+" · "+m.count()+" "+(m.count()==1?"ticket":"tickets");
   Notification.Builder b=new Notification.Builder(c,channel(c,m)).setSmallIcon(com.jayflyhigh.marquee.cinema.R.drawable.ic_reminder)
-    .setContentTitle("Showtime: "+m.title).setContentText(detail).setStyle(new Notification.BigTextStyle().bigText(detail))
-    .setCategory(Notification.CATEGORY_ALARM).setWhen(due).setShowWhen(true).setAutoCancel(true).setContentIntent(click)
-    .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).setColor(0xff9fe4d6).addAction(new Notification.Action.Builder(null,"Dismiss",stopPi).build());
+    .setContentTitle("Showtime: "+m.title).setContentText(detail)
+    .setCategory(Notification.CATEGORY_ALARM).setPriority(Notification.PRIORITY_HIGH).setWhen(due).setShowWhen(true).setAutoCancel(true).setContentIntent(click)
+    .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setColor(0xffa82843)
+    .addAction(new Notification.Action.Builder(null,"View Ticket",click).build())
+    .addAction(new Notification.Action.Builder(null,"Dismiss",stopPi).build());
+  Bitmap ticket=TicketNotificationImage.render(m,time);
+  if(ticket!=null){
+   Notification.BigPictureStyle picture=new Notification.BigPictureStyle().bigPicture(ticket).setSummaryText(detail);
+   if(Build.VERSION.SDK_INT>=31){picture.showBigPictureWhenCollapsed(true);picture.setContentDescription("Marquee Cinema ticket for "+m.title+", "+detail);}
+   else b.setLargeIcon(ticket);
+   b.setStyle(picture);
+  }else b.setStyle(new Notification.BigTextStyle().bigText(detail));
   Notification note=b.build();
   if(m.reminderLoop&&soundUri(m.reminderSound)!=null)note.flags|=Notification.FLAG_INSISTENT;
   c.getSystemService(NotificationManager.class).notify(m.id,NOTIFICATION,note);
