@@ -221,8 +221,9 @@ public class MainActivity extends Activity {
   final boolean posters=posterView();
   rememberHome();if(!activeGenre.equals(homeGenre)){homePosition=0;homeOffset=0;homeGenre=activeGenre;}cancelAbandonedDraft();draft=null;receiptId="";returnReceiptId="";receiptScroll=0;homeListView=null;clearDraft();start("home");LinearLayout header=horizontal();pad(header,22,14,18,8);if(posters){
    TextView brand=text("Marquee Cinema",14,ACCENT,true);
-   brand.setMaxLines(2);
-   brand.setMaxWidth(SafeArea.contentWidth(this)/3);
+   brand.setSingleLine(true);
+   brand.setTextSize(13);
+   brand.setMaxWidth(dp(150));
    header.addView(brand);
    View line=new View(this);
    line.setBackgroundColor(0xff62656b);
@@ -771,7 +772,7 @@ public class MainActivity extends Activity {
   space(body,12);receiptRule(body);space(body,12);
 
   LinearLayout film=horizontal();film.setGravity(Gravity.CENTER_VERTICAL);
-  FrameLayout poster=art(m.poster,m.title);poster.setBackground(shape(PANEL2,7,0));poster.setClipToOutline(true);
+  FrameLayout poster=art(m.poster,m.title);poster.setBackgroundColor(Color.TRANSPARENT);poster.setClipToOutline(false);
   // Preserve the complete artwork, including lettering near its edges.
   if(poster.getChildCount()>0&&poster.getChildAt(poster.getChildCount()-1) instanceof ImageView)((ImageView)poster.getChildAt(poster.getChildCount()-1)).setScaleType(ImageView.ScaleType.FIT_CENTER);
   int posterW=ReceiptFormat.posterWidth(width-dp(38),dp(12),dp(160));
@@ -787,11 +788,8 @@ public class MainActivity extends Activity {
 
   receiptPair(body,"Screening reservation","FREE",true);space(body,14);
 
-  // Actual reminder preference, not a claim about successful delivery.
-  receiptRule(body);space(body,12);
-  String reminder=m.reminderEnabled?MovieReminders.soundName(this,m.reminderSound)+" · "+(m.reminderLoop?"Repeat sound":"Play once"):"Off";
-  receiptPair(body,"Showtime alarm",reminder,false);
-  space(body,14);receiptRule(body);space(body,13);
+  receiptRule(body);space(body,13);
+
   TextView about=text("ABOUT THE MOVIE",12,RECEIPT_WINE,true);about.setLetterSpacing(.08f);add(body,about);space(body,5);
   boolean hasDescription=MovieDetails.hasDescription(m.description);
   TextView description=text(hasDescription?m.description.trim():"Looking for the movie description automatically…",15,hasDescription?RECEIPT_INK:RECEIPT_MUTED,false);description.setLineSpacing(dp(3),1);add(body,description);
