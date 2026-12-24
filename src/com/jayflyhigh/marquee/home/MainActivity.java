@@ -343,11 +343,12 @@ public class MainActivity extends Activity {
   final ImageView image;
   final View ticket;
   String boundFile=null;
+  float posterRatio=1.5f;
 
   PosterTile(){
    super(MainActivity.this);
    setLayoutParams(new AbsListView.LayoutParams(-1,-2));
-   setBackground(shape(PANEL2,8,LINE));
+   setBackgroundColor(Color.TRANSPARENT);
    setClipToOutline(true);
    fallback=text("",17,WHITE,true);
    fallback.setGravity(Gravity.CENTER);
@@ -386,16 +387,17 @@ public class MainActivity extends Activity {
 
   @Override protected void onMeasure(int widthSpec,int heightSpec){
    int width=MeasureSpec.getSize(widthSpec);
-   super.onMeasure(widthSpec,MeasureSpec.makeMeasureSpec(Math.round(width*1.5f),MeasureSpec.EXACTLY));
+   super.onMeasure(widthSpec,MeasureSpec.makeMeasureSpec(Math.round(width*posterRatio),MeasureSpec.EXACTLY));
   }
 
   void bind(Movie movie){
    fallback.setText(movie.title.isEmpty()?"Movie":movie.title);
    if(!Objects.equals(boundFile,movie.poster)){
     boundFile=movie.poster;
+    posterRatio=posterAspect(boundFile);requestLayout();
     fallback.setVisibility(VISIBLE);
     int width=Math.max(1,Math.min(840,SafeArea.contentWidth(MainActivity.this)/2));
-    imageLoader.load(image,boundFile,width,width*3/2);
+    imageLoader.load(image,boundFile,width,Math.round(width*posterRatio));
    }
    wireMovieHold(this,movie);
    setContentDescription("Expand "+movie.title+" poster");
@@ -776,7 +778,7 @@ public class MainActivity extends Activity {
   // Preserve the complete artwork, including lettering near its edges.
   if(poster.getChildCount()>0&&poster.getChildAt(poster.getChildCount()-1) instanceof ImageView)((ImageView)poster.getChildAt(poster.getChildCount()-1)).setScaleType(ImageView.ScaleType.FIT_CENTER);
   int posterW=ReceiptFormat.posterWidth(width-dp(38),dp(12),dp(160));
-  film.addView(poster,new LinearLayout.LayoutParams(posterW,Math.round(posterW*1.5f)));
+  film.addView(poster,new LinearLayout.LayoutParams(posterW,Math.round(posterW*posterAspect(m.poster))));
   LinearLayout screening=vertical();screening.setGravity(Gravity.CENTER_VERTICAL);pad(screening,12,0,0,0);
   TextView section=text("SHOWTIME",12,RECEIPT_WINE,true);section.setLetterSpacing(.08f);section.setIncludeFontPadding(false);add(screening,section);
   space(screening,5);TextView date=text(ReceiptFormat.date(m.date),16,RECEIPT_INK,true);date.setIncludeFontPadding(false);add(screening,date);
@@ -1392,6 +1394,10 @@ public class MainActivity extends Activity {
   }
  }
 
+ private float posterAspect(String file){
+  if(hasImage(file)){BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;BitmapFactory.decodeFile(file,opts);if(opts.outWidth>0&&opts.outHeight>0)return (float)opts.outHeight/opts.outWidth;}
+  return 1.5f;
+ }
  private boolean hasImage(String file){return file!=null&&!file.isEmpty()&&new File(file).isFile();}
  private String artworkKey(Movie movie,String kind){return movie.id+"|"+movie.title+"|"+PosterSearch.releaseYear(movie.title,movie.release)+"|"+kind;}
  private boolean artworkPending(Movie movie,String kind){return movie!=null&&activeArtwork.contains(artworkKey(movie,kind));}
