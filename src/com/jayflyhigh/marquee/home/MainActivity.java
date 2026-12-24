@@ -788,7 +788,10 @@ public class MainActivity extends Activity {
   film.addView(screening,new LinearLayout.LayoutParams(0,-2,1));add(body,film);
   space(body,12);receiptRule(body);space(body,12);
 
-  receiptPair(body,"Screening reservation","FREE",true);space(body,14);
+  receiptPair(body,"Guests",String.valueOf(m.count()),true);space(body,8);
+  receiptPair(body,"Adults",String.valueOf(m.tickets[0]),false);space(body,5);
+  receiptPair(body,"Children",String.valueOf(m.tickets[1]),false);space(body,5);
+  receiptPair(body,"Seniors",String.valueOf(m.tickets[2]),false);space(body,14);
 
   receiptRule(body);space(body,13);
 
@@ -1710,16 +1713,28 @@ public class MainActivity extends Activity {
  private void tickets(){
   if(draft==null){home();return;}
   start("tickets");
-  LinearLayout body=vertical();pad(body,22,24,22,24);add(root,body);
-  add(body,text("Confirm screening",25,WHITE,true));space(body,20);
+  LinearLayout body=vertical();pad(body,22,24,22,24);root.addView(scroller(body),new LinearLayout.LayoutParams(-1,0,1));
+  add(body,text("Choose guests",25,WHITE,true));space(body,20);
   add(body,text(draft.title,23,WHITE,true));space(body,12);
   add(body,text(dayLabel(day)+" · "+Schedule.time(selectedMinute),16,WHITE,false));
   add(body,text(location,16,MUTED,false));space(body,24);
-  add(body,button("Save & print receipt",true,()->saveMovie()));
+  String[] guestLabels={"Adults","Children","Seniors"};
+  for(int i=0;i<guestLabels.length;i++){
+   final int index=i;
+   LinearLayout row=horizontal();pad(row,14,10,14,10);row.setBackground(shape(PANEL,14,LINE));
+   row.addView(text(guestLabels[i],18,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+   TextView quantity=text(String.valueOf(counts[i]),20,WHITE,true);quantity.setGravity(Gravity.CENTER);
+   row.addView(button("−",false,()->{if(counts[index]>0){counts[index]--;quantity.setText(String.valueOf(counts[index]));persistDraft();}}),new LinearLayout.LayoutParams(dp(48),dp(48)));
+   row.addView(quantity,new LinearLayout.LayoutParams(dp(44),-2));
+   row.addView(button("+",false,()->{if(counts[index]<99){counts[index]++;quantity.setText(String.valueOf(counts[index]));persistDraft();}}),new LinearLayout.LayoutParams(dp(48),dp(48)));
+   add(body,row);space(body,12);
+  }
+  space(body,12);add(body,button("Purchase and print receipt",true,()->saveMovie()));
   space(body,16);add(body,button("Back to showtimes",false,()->showtimes()));
  }
  private void saveMovie(){
   if(draft==null||draft.title.trim().isEmpty())return;
+  if(counts[0]+counts[1]+counts[2]==0){toast("Choose at least one guest");return;}
   if(location.isEmpty()){toast("Choose a location first");showtimes();selectLocation();return;}
   if(!Schedule.available(day,selectedMinute,ZonedDateTime.now())){toast("That showtime has passed. Choose another time.");showPm=Schedule.availablePeriod(day,showPm,LocalDateTime.now());showtimes();return;}
 
@@ -1747,7 +1762,7 @@ public class MainActivity extends Activity {
  private void commitScreening(Movie existing){
   if(draft==null)return;
   if(!Schedule.available(day,selectedMinute,ZonedDateTime.now())){toast("Choose a future showtime");showtimes();return;}
-  draft.date=day.toString();draft.location=location;draft.minute=selectedMinute;draft.tickets=new int[]{1,0,0};
+  draft.date=day.toString();draft.location=location;draft.minute=selectedMinute;draft.tickets=counts.clone();
   for(String genre:splitGenres(draft.genre))addUnique(genres,genre);sortGenres();
   if(existing!=null){
    if(!draft.id.equals(existing.id)){Importer.fillDetails(draft,Importer.detailsOf(existing));if(draft.poster.isEmpty()||manualPoster(existing)){draft.poster=existing.poster;draft.posterOrigin=existing.posterOrigin;draft.posterPolicy=existing.posterPolicy;}if(draft.cover.isEmpty()||manualCover(existing)){draft.cover=existing.cover;draft.coverOrigin=existing.coverOrigin;draft.coverPolicy=existing.coverPolicy;}}
