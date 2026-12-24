@@ -137,7 +137,18 @@ public final class V32Instrumentation extends Instrumentation {
     && android.provider.Settings.Global.getFloat(resolver,"transition_animation_scale",1)==0
     && android.provider.Settings.Global.getFloat(resolver,"window_animation_scale",1)==0;
   try{
-   if(enable){getUiAutomation().setAnimationScale(1);idle();}
+   if(enable){
+    getUiAutomation().setAnimationScale(1);
+    // WindowManager applies the global setting and the app's animator scale asynchronously.
+    long deadline=SystemClock.uptimeMillis()+5000;
+    while((!android.animation.ValueAnimator.areAnimatorsEnabled() ||
+           android.provider.Settings.Global.getFloat(resolver,"animator_duration_scale",0)<=0)
+          && SystemClock.uptimeMillis()<deadline)Thread.sleep(50);
+    check(android.animation.ValueAnimator.areAnimatorsEnabled() &&
+      android.provider.Settings.Global.getFloat(resolver,"animator_duration_scale",0)>0,
+      "emulator applied animator scale before purchase");
+    idle();
+   }
    clickAccessible("Create another screening");idle();
    check(stage().equals("receipt"),"new purchase has a receipt before collection");
    Object printer=field(activity,"printer");
