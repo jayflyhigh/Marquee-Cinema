@@ -1768,7 +1768,7 @@ public class MainActivity extends Activity {
    if(!draft.id.equals(existing.id)){Importer.fillDetails(draft,Importer.detailsOf(existing));if(draft.poster.isEmpty()||manualPoster(existing)){draft.poster=existing.poster;draft.posterOrigin=existing.posterOrigin;draft.posterPolicy=existing.posterPolicy;}if(draft.cover.isEmpty()||manualCover(existing)){draft.cover=existing.cover;draft.coverOrigin=existing.coverOrigin;draft.coverPolicy=existing.coverPolicy;}}
    draft.id=existing.id;draft.reminderEnabled=existing.reminderEnabled;draft.reminderSound=existing.reminderSound;draft.reminderLoop=existing.reminderLoop;movies.set(movies.indexOf(existing),draft);}else movies.add(0,draft);
   Movie saved=draft;metadataFollowId=saved.id;persist();MovieReminders.dismiss(this,saved.id);MovieReminders.schedule(this,saved);
-  if(existing==null){
+  {
    View previous=root;
    openReceipt(saved);
    if(prefs.getBoolean("print.enabled",true)&&TicketPrinter.motionAllowed(this)){
@@ -1782,9 +1782,7 @@ public class MainActivity extends Activity {
     previous.animate().alpha(0).setDuration(350).withEndAction(()->{host.removeView(previous);outgoingCheckout=null;}).start();
     printTickets(saved,false);
    }else maybePromptReminderAccess();
-   return;
   }
-  home();toast("Movie saved · "+MovieReminders.summary(this,saved));maybePromptReminderAccess();
  }
  @Override public void onBackPressed(){
   switch(BackNavigation.resolve(stage,activeGenre)){
