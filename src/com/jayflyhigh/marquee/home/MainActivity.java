@@ -128,7 +128,7 @@ public class MainActivity extends Activity {
  }
  private void printTickets(Movie movie,boolean preview){
   if(printer!=null)return;
-  printer=new TicketPrinter(this,movie,prefs,imageLoader,preview,()->{
+  printer=new TicketPrinter(this,movie,prefs,imageLoader,receiptPrintBitmap(movie),preview,()->{
    printer=null;
    if(outgoingCheckout!=null){
     outgoingCheckout.animate().cancel();
@@ -144,10 +144,6 @@ public class MainActivity extends Activity {
   LinearLayout box=vertical();
   add(box,text("Cinema options",22,WHITE,true));space(box,14);
   final Dialog[] menu={null};
-  boolean posters=posterView();
-  menuItem(box,posters?"tickets":"poster",posters?"Ticket View":"Poster View",
-    posters?"Show dates, times and admission stubs":"Browse posters in two columns",ACCENT,
-    ()->{menu[0].dismiss();setPosterView(!posters);});
   menuItem(box,"calendar","Receipt Printing","Animation, sound and collection",ACCENT,()->{menu[0].dismiss();printingMenu();});
   menuItem(box,"export","Export backup","Save your cinema as a ZIP file",ACCENT,()->{menu[0].dismiss();openBackupFile(true);});
   menuItem(box,"restore","Restore backup","Import screenings from a saved backup",WHITE,()->{menu[0].dismiss();openBackupFile(false);});
@@ -249,7 +245,7 @@ public class MainActivity extends Activity {
     "Search Google for a movie or open its page in your browser.",
     "Tap Share on the Google result or in your browser’s menu. Choose Marquee Cinema.",
     "Check the movie details, choose a location and date, then pick a future showtime or tap Custom.",
-    "Select at least one ticket, then tap Save. Tap the ticket or ticket icon on the home screen to see your receipt."
+    "Confirm and save your screening. Tap the receipt icon on the home screen to see your receipt."
    };
    for(int i=0;i<steps.length;i++){
     space(empty,14);
@@ -330,7 +326,7 @@ public class MainActivity extends Activity {
   add(root,nav);
  }
 
- private boolean posterView(){return prefs.getBoolean("posterView",true);}
+ private boolean posterView(){return true;}
 
  private void setPosterView(boolean enabled){
   // Keep the first visible screening, but offsets do not transfer across row heights.
@@ -731,8 +727,31 @@ public class MainActivity extends Activity {
   LinearLayout outer=vertical();outer.setGravity(Gravity.CENTER_HORIZONTAL);pad(outer,16,8,16,30);
   receiptView=scroller(outer);root.addView(receiptView,new LinearLayout.LayoutParams(-1,0,1));
   int width=Math.max(1,Math.min(dp(520),SafeArea.contentWidth(this)-dp(32)));
-  LinearLayout paper=vertical();paper.setBackground(shape(RECEIPT_PAPER,12,0));paper.setElevation(dp(3));paper.setClipChildren(false);
+  LinearLayout paper=buildReceiptPaper(m,width);
   outer.addView(paper,new LinearLayout.LayoutParams(width,-2));
+  share.setOnClickListener(v->{
+   if(receiptShareBusy)return;
+   Movie current=savedById(m.id);if(current==null||!"receipt".equals(stage)||!m.id.equals(receiptId))return;
+   receiptShareBusy=true;share.setEnabled(false);
+   String plain=ReceiptFormat.shareText(current.title,current.date,current.minute,current.location,current.tickets);
+   String styled=ReceiptFormat.shareHtml(current.title,current.date,current.minute,current.location,current.tickets);
+   String subject=ReceiptFormat.shareSubject(current.title,current.date,current.minute);
+   String alarm=current.reminderEnabled?MovieReminders.soundName(this,current.reminderSound)+" · "+(current.reminderLoop?"Repeat sound":"Play once"):"Off";
+   ReceiptImage.Data export=new ReceiptImage.Data(current,alarm);
+   ReceiptSharing.share(this,export,subject,plain,styled,receiptSharePool,()->"receipt".equals(stage)&&m.id.equals(receiptId),()->{
+    receiptShareBusy=false;share.setEnabled(true);
+    // Metadata can refresh the receipt while the PNG is being written.
+    View latest=root.findViewWithTag("receipt-share-button");if(latest!=null)latest.setEnabled(true);
+   });
+  });
+  share.setTag("receipt-share-button");
+  space(outer,16);
+  TextView change=button("Change showtime",false,()->{Movie current=savedById(receiptId);if(current!=null)openSaved(current);});outer.addView(change,new LinearLayout.LayoutParams(width,-2));
+  final ScrollView shown=receiptView;int restore=receiptScroll;shown.post(()->shown.scrollTo(0,restore));
+  requestArtwork(m,false);
+ }
+ private LinearLayout buildReceiptPaper(Movie m,int width){
+  LinearLayout paper=vertical();paper.setBackground(shape(RECEIPT_PAPER,12,0));paper.setElevation(dp(3));paper.setClipChildren(false);
   LinearLayout body=vertical();pad(body,19,20,19,8);add(paper,body);
 
   // Cinema mark, ink-on-paper hierarchy and an actual perforated divider.
@@ -788,26 +807,14 @@ public class MainActivity extends Activity {
   View edge=new View(this){private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
    @Override protected void onDraw(Canvas c){p.setColor(BG);float step=dp(13),r=dp(4);for(float x=step/2;x<getWidth();x+=step)c.drawCircle(x,getHeight(),r,p);}
   };paper.addView(edge,new LinearLayout.LayoutParams(-1,dp(9)));
-  share.setOnClickListener(v->{
-   if(receiptShareBusy)return;
-   Movie current=savedById(m.id);if(current==null||!"receipt".equals(stage)||!m.id.equals(receiptId))return;
-   receiptShareBusy=true;share.setEnabled(false);
-   String plain=ReceiptFormat.shareText(current.title,current.date,current.minute,current.location,current.tickets);
-   String styled=ReceiptFormat.shareHtml(current.title,current.date,current.minute,current.location,current.tickets);
-   String subject=ReceiptFormat.shareSubject(current.title,current.date,current.minute);
-   String alarm=current.reminderEnabled?MovieReminders.soundName(this,current.reminderSound)+" · "+(current.reminderLoop?"Repeat sound":"Play once"):"Off";
-   ReceiptImage.Data export=new ReceiptImage.Data(current,alarm);
-   ReceiptSharing.share(this,export,subject,plain,styled,receiptSharePool,()->"receipt".equals(stage)&&m.id.equals(receiptId),()->{
-    receiptShareBusy=false;share.setEnabled(true);
-    // Metadata can refresh the receipt while the PNG is being written.
-    View latest=root.findViewWithTag("receipt-share-button");if(latest!=null)latest.setEnabled(true);
-   });
-  });
-  share.setTag("receipt-share-button");
-  space(outer,16);
-  TextView change=button("Change showtime",false,()->{Movie current=savedById(receiptId);if(current!=null)openSaved(current);});outer.addView(change,new LinearLayout.LayoutParams(width,-2));
-  final ScrollView shown=receiptView;int restore=receiptScroll;shown.post(()->shown.scrollTo(0,restore));
-  requestArtwork(m,false);
+  return paper;
+ }
+ private Bitmap receiptPrintBitmap(Movie movie){
+  int width=Math.max(1,Math.min(dp(520),SafeArea.contentWidth(this)-dp(32)));
+  LinearLayout paper=buildReceiptPaper(movie,width);
+  paper.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+  int height=Math.max(1,paper.getMeasuredHeight());paper.layout(0,0,width,height);
+  Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);paper.draw(new Canvas(bitmap));return bitmap;
  }
  private void receiptPair(LinearLayout box,String label,String value,boolean bold){
   LinearLayout row=horizontal();row.setGravity(Gravity.TOP);
@@ -1689,7 +1696,7 @@ public class MainActivity extends Activity {
   add(body,text(dayLabel(day)+" · "+Schedule.time(selectedMinute),16,WHITE,false));
   add(body,text(location,16,MUTED,false));space(body,24);
   add(body,button("Save & print receipt",true,()->saveMovie()));
-  add(body,button("Back to showtimes",false,()->showtimes()));
+  space(body,16);add(body,button("Back to showtimes",false,()->showtimes()));
  }
  private void saveMovie(){
   if(draft==null||draft.title.trim().isEmpty())return;
