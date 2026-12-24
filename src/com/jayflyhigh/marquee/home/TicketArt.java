@@ -22,7 +22,8 @@ final class TicketArt {
     private final String date, time, info;
     private final PrintStrip strip;
     private final float base;
-    final float height;
+    float height;
+    private Bitmap receipt;
     private final String[] serial, label;
 
     TicketArt(Movie movie, PrintStrip strip) {
@@ -57,6 +58,12 @@ final class TicketArt {
             paper.lineTo(x-4,height);
         }
         paper.close();
+    }
+
+    TicketArt(Movie movie, PrintStrip strip, Bitmap receipt) {
+        this(movie,strip);
+        this.receipt=receipt;
+        if(receipt!=null)height=300f*receipt.getHeight()/receipt.getWidth();
     }
 
     private static StaticLayout layout(String value, int size, int width) {
@@ -150,6 +157,7 @@ final class TicketArt {
     }
 
     void ticket(Canvas c,int index,Bitmap poster,float bend) {
+        if(receipt!=null){ink(Color.WHITE);c.drawBitmap(receipt,null,new RectF(0,0,300,height),p);return;}
         ink(STOCK);
         c.drawPath(paper,p);
         ink(0x13826744);
