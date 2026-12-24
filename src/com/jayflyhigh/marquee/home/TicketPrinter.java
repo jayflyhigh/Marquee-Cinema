@@ -40,7 +40,7 @@ final class TicketPrinter extends FrameLayout {
         haptic=prefs.getBoolean("print.haptic",true);
         automatic=prefs.getBoolean("print.auto",false)||!prefs.getBoolean("print.swipe",true);
         fast=prefs.getBoolean("print.fast",false);
-        strip=new PrintStrip(movie.id,movie.tickets);
+        strip=new PrintStrip(movie.id,new int[]{1,0,0});
         audio=new PrinterAudio(activity,prefs.getBoolean("print.sound",true));
         dialog=new Dialog(activity,android.R.style.Theme_Material_NoActionBar_Fullscreen);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -60,7 +60,7 @@ final class TicketPrinter extends FrameLayout {
         LinearLayout header=new LinearLayout(activity);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(18),0,dp(8),0);
-        TextView status=caption(preview?"Preview":ReceiptFormat.ticketCount(movie.tickets),15);
+        TextView status=caption(preview?"Preview":"Screening receipt",15);
         header.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         TextView skip=caption("Skip",16);
         skip.setMinHeight(dp(48));
@@ -71,7 +71,7 @@ final class TicketPrinter extends FrameLayout {
         column.addView(header,new LinearLayout.LayoutParams(-1,-2));
         paper=new PaperView(activity,movie,loader);
         column.addView(paper,new LinearLayout.LayoutParams(-1,0,1));
-        instruction=caption("Printing tickets…",16);
+        instruction=caption("Printing receipt…",16);
         instruction.setTextColor(Color.WHITE);
         instruction.setPadding(dp(10),0,dp(10),dp(16));
         instruction.setMinHeight(dp(76));
@@ -148,9 +148,9 @@ final class TicketPrinter extends FrameLayout {
         audio.stopFeed();
         audio.play(audio.latch,1);
         waiting=true;
-        instruction.setText(automatic?"Collecting tickets…":"↓\nSwipe down to collect your tickets.");
+        instruction.setText(automatic?"Collecting receipt…":"↓\nSwipe down to collect your receipt.");
         instruction.setOnClickListener(v->separate());
-        instruction.setContentDescription("Collect tickets");
+        instruction.setContentDescription("Collect receipt");
         idle();
         timeout();
     }
