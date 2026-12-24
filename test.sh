@@ -74,3 +74,6 @@ java -cp build/tests:libs/jsoup-1.24.1.jar ShareImportTest
 # Rendered Google search panel identity, metadata, artwork and origin checks.
 javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/GooglePanel.java tests/GooglePanelTest.java
 java -cp build/tests:libs/jsoup-1.24.1.jar GooglePanelTest
+
+javac -cp build/tests -d build/tests src/com/jayflyhigh/marquee/home/PrintStrip.java tests/PrintStripTest.java
+java -cp build/tests com.jayflyhigh.marquee.home.PrintStripTest
