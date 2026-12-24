@@ -3,6 +3,32 @@
     <item name="android:fontFamily">sans</item><item name="android:windowLightStatusBar">false</item><item name="android:windowLightNavigationBar">false</item>
     <item name="android:statusBarColor">#101216</item><item name="android:navigationBarColor">#101216</item><item name="android:windowBackground">#101216</item>
     <item name="android:timePickerStyle">@style/MarqueeClock</item><item name="android:colorAccent">#9FE4D6</item><item name="android:windowActionModeOverlay">true</item>
+    <item name="android:alertDialogTheme">@style/CinemaDialog</item>
+    <item name="android:datePickerDialogTheme">@style/CinemaDate</item>
+  </style>
+  <style name="CinemaDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+    <item name="android:windowBackground">@drawable/dialog_panel</item>
+    <item name="android:colorBackground">#1B1E24</item>
+    <item name="android:colorAccent">#9FE4D6</item>
+    <item name="android:textColorPrimary">#F6F7F8</item>
+    <item name="android:textColorSecondary">#A9B1BC</item>
+    <item name="android:backgroundDimAmount">0.65</item>
+    <item name="android:buttonBarPositiveButtonStyle">@style/CinemaAction</item>
+    <item name="android:buttonBarNegativeButtonStyle">@style/CinemaCancel</item>
+  </style>
+  <style name="CinemaDate" parent="@style/CinemaDialog">
+    <item name="android:colorPrimary">#23413F</item>
+    <item name="android:colorControlActivated">#34776C</item>
+  </style>
+  <style name="CinemaAction" parent="@android:style/Widget.Material.Button.Borderless">
+    <item name="android:textAllCaps">false</item>
+    <item name="android:fontFamily">sans-serif-medium</item>
+    <item name="android:textColor">#9FE4D6</item>
+    <item name="android:textSize">15sp</item>
+    <item name="android:minHeight">48dp</item>
+  </style>
+  <style name="CinemaCancel" parent="@style/CinemaAction">
+    <item name="android:textColor">#A9B1BC</item>
   </style>
   <style name="MarqueeClock" parent="android:style/Widget.Material.TimePicker"><item name="android:timePickerMode">clock</item></style>
 </resources>

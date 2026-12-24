@@ -1,6 +1,8 @@
 package com.jayflyhigh.marquee.home;
 import org.json.*;
 public class Movie {
+ transient String panelPoster="";
+ transient boolean searchOrigin; // Import state only, never persisted.
  public String id="",title="",link="",description="",rating="",duration="",genre="",release="",poster="",cover="",location="",date="";
  public String posterOrigin="",coverOrigin="",imdbUrl=""; public int posterPolicy=0,coverPolicy=0;
  public boolean reminderEnabled=true,reminderLoop=true; public String reminderSound="";

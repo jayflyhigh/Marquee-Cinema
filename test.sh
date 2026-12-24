@@ -70,3 +70,7 @@ java -cp build/tests com.jayflyhigh.marquee.home.ReceiptExportLayoutTest
 # Browser and Google app shares use one origin-independent identity parser.
 javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/ShareImport.java tests/ShareImportTest.java
 java -cp build/tests:libs/jsoup-1.24.1.jar ShareImportTest
+
+# Rendered Google search panel identity, metadata, artwork and origin checks.
+javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/GooglePanel.java tests/GooglePanelTest.java
+java -cp build/tests:libs/jsoup-1.24.1.jar GooglePanelTest
