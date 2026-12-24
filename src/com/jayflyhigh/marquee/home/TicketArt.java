@@ -155,7 +155,7 @@ final class TicketArt {
         ink(0x13826744);
         c.drawPoints(grain,p);
         text(c,"MARQUEE  CINEMA",16,27,13,154,WINE);
-        text(c,"FREE ADMISSION",189,27,11,95,INK);
+        text(c,"RECEIPT",189,27,11,95,INK);
         box(c,16,36,284,38,0,WINE);
         if (poster!=null) {
             int w=poster.getWidth(), h=poster.getHeight();
@@ -183,7 +183,7 @@ final class TicketArt {
         location.draw(c);
         c.restore();
         perforate(c,height-78);
-        text(c,label[index],16,height-54,13,200,INK);
+        text(c,"SCREENING RESERVED",16,height-54,13,200,INK);
         text(c,"FREE",247,height-54,14,37,WINE);
         barcode(c,serial[index],height-46);
         text(c,serial[index],16,height-10,10,255,INK);
