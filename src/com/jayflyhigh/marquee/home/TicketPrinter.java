@@ -33,7 +33,7 @@ final class TicketPrinter extends FrameLayout {
     }
 
     TicketPrinter(Activity activity, Movie movie, SharedPreferences prefs, PosterImageLoader loader,
-                  boolean preview, Runnable finished) {
+                  Bitmap receipt, boolean preview, Runnable finished) {
         super(activity);
         this.finished=finished;
         accessibility=activity.getSystemService(AccessibilityManager.class);
@@ -69,7 +69,7 @@ final class TicketPrinter extends FrameLayout {
         skip.setBackgroundResource(android.R.drawable.list_selector_background);
         header.addView(skip);
         column.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        paper=new PaperView(activity,movie,loader);
+        paper=new PaperView(activity,movie,loader,receipt);
         column.addView(paper,new LinearLayout.LayoutParams(-1,0,1));
         instruction=caption("Printing receipt…",16);
         instruction.setTextColor(Color.WHITE);
@@ -218,11 +218,11 @@ final class TicketPrinter extends FrameLayout {
         private float scale,slot,scroll,down,lastY,rawPull,railGrab;
         private boolean scrubbing,moved,canTear;
 
-        PaperView(Context context,Movie movie,PosterImageLoader loader) {
+        PaperView(Context context,Movie movie,PosterImageLoader loader,Bitmap receipt) {
             super(context);
             config=ViewConfiguration.get(context);
             fling=new OverScroller(context);
-            art=new TicketArt(movie,strip);
+            art=new TicketArt(movie,strip,receipt);
             image=new ImageView(context){
                 @Override public void setImageBitmap(Bitmap bitmap){
                     poster=bitmap;
