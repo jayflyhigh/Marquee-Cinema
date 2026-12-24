@@ -59,12 +59,7 @@ public final class V32Instrumentation extends Instrumentation {
    clickAccessible("Cancel");idle();
    check(stage().equals("tickets")&&movies().length()==120,"cancel retains draft without saving duplicate");
    clickText("Save");idle();awaitDuplicateChoices();
-   clickAccessible("Create another screening");idle();
-   check(stage().equals("receipt"),"new purchase has a receipt before collection");
-   if(field(activity,"printer")!=null){
-    clickAccessible("Skip");idle();
-    check(field(activity,"printer")==null&&stage().equals("receipt"),"skip releases printer and keeps receipt");
-   }
+   verifyPrinting();
    JSONArray films=movies();check(films.length()==121,"duplicate creates independent screening");
    JSONObject originalSaved=null,additional=null;
    for(int i=0;i<films.length();i++){
@@ -102,6 +97,51 @@ public final class V32Instrumentation extends Instrumentation {
    }
    result.putString("stream","\n"+checks+" Marquee Android device checks passed.\n");finish(Activity.RESULT_OK,result);
   }catch(Throwable t){result.putString("stream","\nFAILED: "+android.util.Log.getStackTraceString(t)+"\n");finish(Activity.RESULT_CANCELED,result);}
+ }
+ // Android CI disables all animations. Exercise the normal path only on
+ // its disposable emulator and restore the original scales even on failure.
+ private void verifyPrinting()throws Exception{
+  ContentResolver resolver=context.getContentResolver();
+  boolean enable=Build.VERSION.SDK_INT>=33 && Build.MODEL.toLowerCase(Locale.ROOT).contains("sdk")
+    && android.provider.Settings.Global.getFloat(resolver,"animator_duration_scale",1)==0
+    && android.provider.Settings.Global.getFloat(resolver,"transition_animation_scale",1)==0
+    && android.provider.Settings.Global.getFloat(resolver,"window_animation_scale",1)==0;
+  try{
+   if(enable){getUiAutomation().setAnimationScale(1);idle();}
+   clickAccessible("Create another screening");idle();
+   check(stage().equals("receipt"),"new purchase has a receipt before collection");
+   Object printer=field(activity,"printer");
+   if(enable)check(printer!=null,"animation runs with motion enabled");
+   if(printer==null)return;
+   check(movies().length()==121,"purchase persisted before printing");
+   for(int i=0;i<70 && !(Boolean)field(printer,"waiting");i++)Thread.sleep(100);
+   check((Boolean)field(printer,"waiting"),"printer reaches collection");
+   View paper=(View)field(printer,"paper");
+   check(paper.getHeight()>0&&paper.getWidth()>0,"printer has a visible viewport");
+   main(()->{try{
+    float x=paper.getWidth()/2f,y=(Float)field(paper,"slot")+16;
+    float threshold=(Float)invoke(paper,"threshold",new Class<?>[0]);
+    long now=SystemClock.uptimeMillis();
+    for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP}){
+     MotionEvent event=MotionEvent.obtain(now,now+((action==MotionEvent.ACTION_UP)?24:action*6),action,x,
+       action==MotionEvent.ACTION_DOWN?y:y+threshold*1.8f,0);
+     paper.dispatchTouchEvent(event);
+     event.recycle();
+    }
+   }catch(Exception e){throw new RuntimeException(e);}});
+   for(int i=0;i<40 && field(activity,"printer")!=null;i++)Thread.sleep(100);
+   idle();
+   check(field(activity,"printer")==null&&stage().equals("receipt"),"drag releases printer and keeps receipt");
+   check(movies().length()==121,"collection has no second save");
+   // Reuse the same saved order to exercise interruption independently.
+   main(()->{try{
+    Object order=((List<?>)field(activity,"movies")).get(0);
+    invoke(activity,"printTickets",new Class<?>[]{order.getClass(),boolean.class},order,false);
+   }catch(Exception e){throw new RuntimeException(e);}});
+   idle();clickAccessible("Skip");idle();
+   check(field(activity,"printer")==null&&stage().equals("receipt"),"skip keeps the receipt");
+   check(movies().length()==121,"skip has no second save");
+  }finally{if(enable)getUiAutomation().setAnimationScale(0);}
  }
  /** Explicitly emulate a large camera cutout and keyboard inset on the receipt view. */
  private void receiptSafeArea()throws Exception{
