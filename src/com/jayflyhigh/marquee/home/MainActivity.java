@@ -1235,7 +1235,7 @@ public class MainActivity extends Activity {
    TextView choose=button("Find cover online",false,()->openArtworkBrowser("cover"));blank.addView(choose,new LinearLayout.LayoutParams(-2,-2));hero.addView(blank,new FrameLayout.LayoutParams(-1,-1));
   }
   content.addView(hero,new LinearLayout.LayoutParams(-1,dp(206)));
-  LinearLayout body=vertical();pad(body,20,18,20,24);add(content,body);
+  LinearLayout body=vertical();pad(body,20,18,20,72);add(content,body);
   add(body,text(draft.title.isEmpty()?"Untitled movie":draft.title,29,WHITE,true));
   CharSequence metadata=info();if(metadata.length()>0){space(body,7);TextView metaLine=text(metadata,15,WHITE,false);metaLine.setLineSpacing(dp(3),1);add(body,metaLine);}
   String release=MovieFormat.release(draft.release);if(!release.isEmpty()){space(body,8);add(body,text("Released "+release,15,WHITE,false));}
@@ -1254,7 +1254,7 @@ public class MainActivity extends Activity {
   if(!draft.date.isEmpty()&&draft.minute>=0)try{space(body,12);savedScreening=text(savedScreeningLabel(),14,WHITE,true);add(body,savedScreening);}catch(Exception ignored){}
   space(body,23);divider(body);space(body,15);add(body,text("Showtimes",23,WHITE,true));space(body,13);
   LinearLayout selectors=horizontal();selectors.setGravity(Gravity.TOP);dateBtn=button("Date\n"+dayLabel(day),false,()->changeDate());locBtn=button("Location\n"+(location.isEmpty()?"Choose location":location),false,()->selectLocation());for(TextView selector:new TextView[]{dateBtn,locBtn}){selector.setMinHeight(dp(76));selector.setSingleLine(false);selector.setMaxLines(Integer.MAX_VALUE);pad(selector,8,12,8,12);}LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(0,-2,1);a.setMargins(0,0,dp(6),0);selectors.addView(dateBtn,a);LinearLayout.LayoutParams b=new LinearLayout.LayoutParams(0,-2,1);b.setMargins(dp(6),0,0,0);selectors.addView(locBtn,b);add(body,selectors);space(body,22);locHeader=text(LocationChoices.label(location),21,WHITE,true);add(body,locHeader);space(body,8);
-  timeContent=vertical();timeContent.setClipChildren(false);timeContent.setClipToPadding(false);add(body,timeContent);refreshTimes(false);
+  timeContent=vertical();timeContent.setClipChildren(false);timeContent.setClipToPadding(false);pad(timeContent,0,0,0,36);add(body,timeContent);refreshTimes(false);
   final ScrollView view=showView;int y=showScroll;view.post(()->view.scrollTo(0,y));
  }
  private String savedScreeningLabel(){
