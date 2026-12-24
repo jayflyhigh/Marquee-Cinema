@@ -812,9 +812,24 @@ public class MainActivity extends Activity {
  private Bitmap receiptPrintBitmap(Movie movie){
   int width=Math.max(1,Math.min(dp(520),SafeArea.contentWidth(this)-dp(32)));
   LinearLayout paper=buildReceiptPaper(movie,width);
+  // Detached print layouts never execute the posted asynchronous image load.
+  // Decode the saved poster before capturing the receipt.
+  if(hasImage(movie.poster)){
+   BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+   BitmapFactory.decodeFile(movie.poster,bounds);
+   BitmapFactory.Options opts=new BitmapFactory.Options();opts.inSampleSize=1;
+   while(Math.max(bounds.outWidth,bounds.outHeight)/opts.inSampleSize>Math.max(512,width*2))opts.inSampleSize*=2;
+   Bitmap posterBitmap=BitmapFactory.decodeFile(movie.poster,opts);
+   if(posterBitmap!=null)fillPrintPoster(paper,posterBitmap);
+  }
   paper.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
   int height=Math.max(1,paper.getMeasuredHeight());paper.layout(0,0,width,height);
   Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);paper.draw(new Canvas(bitmap));return bitmap;
+ }
+ private boolean fillPrintPoster(View view,Bitmap bitmap){
+  if(view instanceof ImageView){((ImageView)view).setImageBitmap(bitmap);return true;}
+  if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)if(fillPrintPoster(group.getChildAt(i),bitmap))return true;}
+  return false;
  }
  private void receiptPair(LinearLayout box,String label,String value,boolean bold){
   LinearLayout row=horizontal();row.setGravity(Gravity.TOP);
