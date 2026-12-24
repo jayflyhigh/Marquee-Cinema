@@ -265,24 +265,63 @@ public class MainActivity extends Activity {
  /** A movie-specific, cinema-ticket-inspired stub. All fields are
   * calculated from the saved screening instead of baked into a picture. */
  private final class MovieRow extends LinearLayout {
-  final FrameLayout poster;final LinearLayout stub;final TextView title,when,loc,ticketCount;String boundArt="";
+  final FrameLayout poster;
+  final LinearLayout stub;
+  final TextView title,when,showtime,loc,ticketCount;
+  String boundArt="";
   MovieRow(){
-  super(MainActivity.this);setOrientation(HORIZONTAL);setGravity(Gravity.CENTER_VERTICAL);pad(this,0,0,0,16);setLayoutParams(new AbsListView.LayoutParams(-1,-2));
-  int paper=0xfff6ecda,ink=0xff221e23,wine=0xffa82843,secondary=0xff66534f;
-  LinearLayout row=this;
-  int screenDp=Math.round(getResources().getDisplayMetrics().widthPixels/getResources().getDisplayMetrics().density);
-  int posterWidth=Math.max(82,Math.min(112,(screenDp-42)/3));
-  poster=new FrameLayout(MainActivity.this);poster.setBackground(shape(PANEL2,8,0));poster.setClipToOutline(true);
-  LinearLayout.LayoutParams posterLp=new LinearLayout.LayoutParams(dp(posterWidth),dp(Math.round(posterWidth*1.5f)));posterLp.setMargins(0,0,dp(12),0);row.addView(poster,posterLp);
-  stub=vertical();stub.setBackground(shape(paper,10,0));stub.setMinimumHeight(dp(Math.round(posterWidth*1.5f)));stub.setClipChildren(false);
-  LinearLayout body=vertical();pad(body,14,10,14,6);
-  LinearLayout brand=horizontal();brand.setGravity(Gravity.CENTER_VERTICAL);
-  brand.addView(ticketIcon(wine),new LinearLayout.LayoutParams(dp(21),dp(17)));
-  TextView logo=text("MARQUEE CINEMA",11,wine,true);logo.setLetterSpacing(.06f);logo.setIncludeFontPadding(false);pad(logo,5,0,0,0);brand.addView(logo,new LinearLayout.LayoutParams(0,-2,1));add(body,brand);space(body,5);
-  title=text("",18,ink,true);title.setMaxLines(3);title.setEllipsize(TextUtils.TruncateAt.END);title.setIncludeFontPadding(false);add(body,title);space(body,6);
-  when=text("",13,ink,true);when.setIncludeFontPadding(false);add(body,when);space(body,4);
-  loc=text("",12,secondary,false);loc.setMaxLines(2);loc.setEllipsize(TextUtils.TruncateAt.END);loc.setIncludeFontPadding(false);add(body,loc);
-  stub.addView(body,new LinearLayout.LayoutParams(-1,-2,1));
+   super(MainActivity.this);
+   setOrientation(VERTICAL);
+   pad(this,0,0,0,16);
+   setLayoutParams(new AbsListView.LayoutParams(-1,-2));
+   int paper=0xfff6ecda,ink=0xff221e23,wine=0xffa82843,secondary=0xff66534f;
+   // A single sheet holds both the artwork and the admission stub.
+   stub=vertical();
+   stub.setBackground(shape(paper,12,0));
+   add(this,stub);
+   LinearLayout face=horizontal();
+   face.setBaselineAligned(false);
+   pad(face,12,12,12,6);
+   add(stub,face);
+   poster=new FrameLayout(MainActivity.this);
+   poster.setClipToOutline(true);
+   poster.setOutlineProvider(new ViewOutlineProvider(){
+    @Override public void getOutline(View v,Outline outline){
+     outline.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(4));
+    }
+   });
+   face.addView(poster,new LinearLayout.LayoutParams(dp(96),dp(144)));
+   LinearLayout body=vertical();
+   pad(body,13,0,0,0);
+   face.addView(body,new LinearLayout.LayoutParams(0,-2,1));
+   LinearLayout brand=horizontal();
+   brand.addView(ticketIcon(wine),new LinearLayout.LayoutParams(dp(18),dp(14)));
+   TextView logo=text("MARQUEE CINEMA",11,wine,true);
+   logo.setLetterSpacing(.06f);
+   logo.setIncludeFontPadding(false);
+   pad(logo,5,0,0,0);
+   brand.addView(logo,new LinearLayout.LayoutParams(0,-2,1));
+   add(body,brand);
+   space(body,6);
+   title=text("",19,ink,true);
+   title.setMaxLines(3);
+   title.setEllipsize(TextUtils.TruncateAt.END);
+   title.setIncludeFontPadding(false);
+   add(body,title);
+   space(body,8);
+   when=text("",13,ink,true);
+   when.setIncludeFontPadding(false);
+   add(body,when);
+   space(body,2);
+   showtime=text("",21,wine,true);
+   showtime.setIncludeFontPadding(false);
+   add(body,showtime);
+   space(body,4);
+   loc=text("",13,secondary,false);
+   loc.setMaxLines(2);
+   loc.setEllipsize(TextUtils.TruncateAt.END);
+   loc.setIncludeFontPadding(false);
+   add(body,loc);
   // The semicircular notches and perforation are actual artwork drawn at
   // the measured width of the ticket, so no clip/scale distortion occurs.
   View perforation=new View(MainActivity.this){final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -291,13 +330,21 @@ public class MainActivity extends Activity {
   LinearLayout footer=horizontal();pad(footer,14,2,14,10);
   ticketCount=text("",12,secondary,true);ticketCount.setLetterSpacing(.04f);ticketCount.setIncludeFontPadding(false);footer.addView(ticketCount,new LinearLayout.LayoutParams(0,-2,1));
   TextView amount=text("FREE",16,wine,true);amount.setIncludeFontPadding(false);footer.addView(amount);add(stub,footer);
-  row.addView(stub,new LinearLayout.LayoutParams(0,-2,1));
+ }
+ @Override protected void onMeasure(int widthSpec,int heightSpec){
+  // Use the actual list width, including in split screen. Keep a 2:3 poster.
+  int usable=Math.max(0,MeasureSpec.getSize(widthSpec)-dp(37));
+  int width=Math.min(dp(116),Math.round(usable*.36f));
+  ViewGroup.LayoutParams lp=poster.getLayoutParams();
+  lp.width=width;
+  lp.height=Math.round(width*1.5f);
+  super.onMeasure(widthSpec,heightSpec);
  }
  void bind(Movie m){
   title.setText(m.title.isEmpty()?"Movie":m.title);String date;try{date=LocalDate.parse(m.date).format(DateTimeFormatter.ofPattern("EEE, MMM d, uuuu",Locale.US));}catch(Exception ignored){date="Not set";}String time=ReceiptFormat.time(m.minute);
-  when.setText(date+"  ·  "+time);loc.setText(LocationChoices.label(m.location));ticketCount.setText(m.count()+" "+(m.count()==1?"TICKET":"TICKETS"));
+  when.setText(date);showtime.setText(time);loc.setText(LocationChoices.label(m.location));ticketCount.setText(m.count()+" "+(m.count()==1?"TICKET":"TICKETS"));
   String artKey=m.poster+"|"+m.title;if(!artKey.equals(boundArt)){boundArt=artKey;bindArt(poster,m.poster,m.title,ImageView.ScaleType.CENTER_CROP);}
-  wireMovieHold(this,m);wireMovieHold(stub,m);wireMovieHold(poster,m);
+  wireMovieHold(stub,m);wireMovieHold(poster,m);
   poster.setContentDescription("Expand "+m.title+" poster");poster.setOnClickListener(v->{if(hasImage(m.poster))PosterViewer.show(MainActivity.this,poster,m,imageLoader);else toast("No poster available");});
   stub.setContentDescription("Open "+m.title+" receipt");
  }

@@ -26,6 +26,21 @@ public final class V32Instrumentation extends Instrumentation {
    check(stage().equals("home"),"launch Movies");
    posterGestures();
    ListView list=(ListView)field(activity,"homeListView");check(list!=null&&list.getAdapter().getCount()==120&&list.getChildCount()<120,"home list virtualized");
+   main(()->{
+    View row=list.getChildAt(0);
+    View ticket=find(row,"Open Fixture 0 receipt",true);
+    check(ticket instanceof ViewGroup,"home ticket is a single sheet");
+    View poster=find(ticket,"Expand Fixture 0 poster",true);
+    check(poster!=null && poster.getWidth()>0,"expandable poster is inside ticket");
+    check(Math.abs(poster.getWidth()*1.5f-poster.getHeight())<=1,"home poster keeps 2:3 proportions");
+    Rect art=new Rect();poster.getDrawingRect(art);
+    ((ViewGroup)ticket).offsetDescendantRectToMyCoords(poster,art);
+    View count=find(ticket,"1 TICKET",false);
+    Rect footer=new Rect();count.getDrawingRect(footer);
+    ((ViewGroup)ticket).offsetDescendantRectToMyCoords(count,footer);
+    check(art.left>0 && art.top>0 && art.bottom<footer.top,"ticket paper surrounds poster above admission footer");
+    check(find(ticket,"3:00 PM",false)!=null,"home showtime is legible on its own line");
+   });
    clickDescription("Expand Fixture 0 poster");idle();check(stage().equals("home"),"poster does not open receipt");
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);idle();
    clickDescription("Open Fixture 0 receipt");idle();check(stage().equals("receipt"),"ticket opens receipt");
