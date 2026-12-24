@@ -247,7 +247,7 @@ public class MainActivity extends Activity {
   }else if(filtered.isEmpty()){
    LinearLayout empty=vertical();empty.setGravity(Gravity.CENTER);pad(empty,22,12,22,85);frame.addView(empty,new FrameLayout.LayoutParams(-1,-1));TextView t=text("No movies in this genre",22,WHITE,true);t.setGravity(Gravity.CENTER);add(empty,t);space(empty,12);add(empty,button("Show all movies",false,()->{activeGenre=ALL;persist();home();}));
   }else{
-   ListView list=new ListView(this);pad(list,16,4,16,85);list.setClipToPadding(false);list.setDivider(null);list.setDividerHeight(0);list.setCacheColorHint(Color.TRANSPARENT);list.setSelector(new ColorDrawable(Color.TRANSPARENT));
+   ListView list=new ListView(this);pad(list,10,4,10,85);list.setClipToPadding(false);list.setDivider(null);list.setDividerHeight(0);list.setCacheColorHint(Color.TRANSPARENT);list.setSelector(new ColorDrawable(Color.TRANSPARENT));
    list.setAdapter(new BaseAdapter(){
     public int getCount(){return filtered.size();}
     public Movie getItem(int position){return filtered.get(position);}
@@ -266,88 +266,185 @@ public class MainActivity extends Activity {
   * calculated from the saved screening instead of baked into a picture. */
  private final class MovieRow extends LinearLayout {
   final FrameLayout poster;
-  final LinearLayout stub;
+  final ImageView artwork;
+  final View bars;
+  final LinearLayout stub,admission;
   final TextView title,when,showtime,loc,ticketCount;
-  String boundArt="";
+  final int paper=0xfff8eedc,ink=0xff221e23,wine=0xff9f1f39;
+  String boundArt="",code="";
+
   MovieRow(){
    super(MainActivity.this);
    setOrientation(VERTICAL);
-   pad(this,0,0,0,16);
+   pad(this,0,0,0,8);
    setLayoutParams(new AbsListView.LayoutParams(-1,-2));
-   int paper=0xfff6ecda,ink=0xff221e23,wine=0xffa82843,secondary=0xff66534f;
-   // A single sheet holds both the artwork and the admission stub.
-   stub=vertical();
-   stub.setBackground(shape(paper,12,0));
+   stub=horizontal();
+   stub.setBaselineAligned(false);
+   stub.setBackground(shape(paper,10,0));
    add(this,stub);
-   LinearLayout face=horizontal();
-   face.setBaselineAligned(false);
-   pad(face,12,12,12,6);
-   add(stub,face);
+
    poster=new FrameLayout(MainActivity.this);
-   poster.setClipToOutline(true);
-   poster.setOutlineProvider(new ViewOutlineProvider(){
-    @Override public void getOutline(View v,Outline outline){
-     outline.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(4));
+   poster.setBackground(shape(PANEL2,3,0));
+   FrameLayout.LayoutParams mark=new FrameLayout.LayoutParams(dp(30),dp(24),Gravity.CENTER);
+   poster.addView(ticketIcon(MUTED),mark);
+   artwork=new ImageView(MainActivity.this){
+    @Override public void setImageBitmap(Bitmap bitmap){
+     super.setImageBitmap(bitmap);
+     setBackgroundColor(bitmap==null?Color.TRANSPARENT:paper);
     }
-   });
-   face.addView(poster,new LinearLayout.LayoutParams(dp(96),dp(144)));
+   };
+   artwork.setScaleType(ImageView.ScaleType.FIT_CENTER);
+   poster.addView(artwork,new FrameLayout.LayoutParams(-1,-1));
+   LinearLayout.LayoutParams art=new LinearLayout.LayoutParams(dp(66),dp(99));
+   art.setMargins(dp(10),dp(6),0,dp(6));
+   stub.addView(poster,art);
+
    LinearLayout body=vertical();
-   pad(body,13,0,0,0);
-   face.addView(body,new LinearLayout.LayoutParams(0,-2,1));
+   pad(body,11,7,4,7);
+   stub.addView(body,new LinearLayout.LayoutParams(0,-2,1));
    LinearLayout brand=horizontal();
-   brand.addView(ticketIcon(wine),new LinearLayout.LayoutParams(dp(18),dp(14)));
-   TextView logo=text("MARQUEE CINEMA",11,wine,true);
-   logo.setLetterSpacing(.06f);
-   logo.setIncludeFontPadding(false);
+   brand.addView(ticketIcon(wine),new LinearLayout.LayoutParams(dp(15),dp(12)));
+   TextView logo=label("MARQUEE CINEMA",10,wine,true);
+   logo.setLetterSpacing(.12f);
    pad(logo,5,0,0,0);
    brand.addView(logo,new LinearLayout.LayoutParams(0,-2,1));
    add(body,brand);
-   space(body,6);
-   title=text("",19,ink,true);
+   space(body,5);
+   title=label("",17,ink,true);
    title.setMaxLines(3);
    title.setEllipsize(TextUtils.TruncateAt.END);
-   title.setIncludeFontPadding(false);
    add(body,title);
-   space(body,8);
-   when=text("",13,ink,true);
-   when.setIncludeFontPadding(false);
-   add(body,when);
-   space(body,2);
-   showtime=text("",21,wine,true);
-   showtime.setIncludeFontPadding(false);
-   add(body,showtime);
-   space(body,4);
-   loc=text("",13,secondary,false);
+   space(body,6);
+   when=label("",13,ink,false);
+   showtime=label("",14,wine,true);
+   View rule=new View(MainActivity.this);
+   rule.setBackgroundColor(wine);
+   LinearLayout schedule=new LinearLayout(MainActivity.this){
+    @Override protected void onMeasure(int w,int h){
+     float needed=when.getPaint().measureText(when.getText().toString())
+       +showtime.getPaint().measureText(showtime.getText().toString())+dp(19);
+     boolean stack=needed>MeasureSpec.getSize(w);
+     setOrientation(stack?VERTICAL:HORIZONTAL);
+     rule.setVisibility(stack?GONE:VISIBLE);
+     super.onMeasure(w,h);
+    }
+   };
+   schedule.setGravity(Gravity.CENTER_VERTICAL);
+   schedule.addView(when,new LinearLayout.LayoutParams(-2,-2));
+   LinearLayout.LayoutParams divider=new LinearLayout.LayoutParams(dp(1),dp(13));
+   divider.setMargins(dp(7),0,dp(7),0);
+   schedule.addView(rule,divider);
+   schedule.addView(showtime,new LinearLayout.LayoutParams(-2,-2));
+   add(body,schedule);
+   space(body,5);
+   LinearLayout room=horizontal();
+   View pin=new View(MainActivity.this){
+    final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Path path=new Path();
+    @Override protected void onDraw(Canvas c){
+     c.save();
+     c.scale(getWidth()/12f,getHeight()/15f);
+     paint.setColor(wine);
+     path.rewind();
+     path.moveTo(6,15);
+     path.cubicTo(4,12,0,9,0,6);
+     path.arcTo(0,0,12,12,180,180,false);
+     path.cubicTo(12,9,8,12,6,15);
+     c.drawPath(path,paint);
+     paint.setColor(paper);
+     c.drawCircle(6,6,2.1f,paint);
+     c.restore();
+    }
+   };
+   room.addView(pin,new LinearLayout.LayoutParams(dp(10),dp(13)));
+   loc=label("",12,ink,true);
    loc.setMaxLines(2);
    loc.setEllipsize(TextUtils.TruncateAt.END);
-   loc.setIncludeFontPadding(false);
-   add(body,loc);
-  // The semicircular notches and perforation are actual artwork drawn at
-  // the measured width of the ticket, so no clip/scale distortion occurs.
-  View perforation=new View(MainActivity.this){final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-   @Override protected void onDraw(Canvas c){float y=getHeight()/2f,w=getWidth();p.setStyle(Paint.Style.STROKE);p.setColor(0xffb7a58f);p.setStrokeWidth(dp(1));p.setPathEffect(new DashPathEffect(new float[]{dp(4),dp(4)},0));c.drawLine(dp(12),y,w-dp(12),y,p);p.setPathEffect(null);p.setStyle(Paint.Style.FILL);p.setColor(BG);c.drawCircle(0,y,dp(6),p);c.drawCircle(w,y,dp(6),p);}
-  };stub.addView(perforation,new LinearLayout.LayoutParams(-1,dp(12)));
-  LinearLayout footer=horizontal();pad(footer,14,2,14,10);
-  ticketCount=text("",12,secondary,true);ticketCount.setLetterSpacing(.04f);ticketCount.setIncludeFontPadding(false);footer.addView(ticketCount,new LinearLayout.LayoutParams(0,-2,1));
-  TextView amount=text("FREE",16,wine,true);amount.setIncludeFontPadding(false);footer.addView(amount);add(stub,footer);
- }
- @Override protected void onMeasure(int widthSpec,int heightSpec){
-  // Use the actual list width, including in split screen. Keep a 2:3 poster.
-  int usable=Math.max(0,MeasureSpec.getSize(widthSpec)-dp(37));
-  int width=Math.min(dp(116),Math.round(usable*.36f));
-  ViewGroup.LayoutParams lp=poster.getLayoutParams();
-  lp.width=width;
-  lp.height=Math.round(width*1.5f);
-  super.onMeasure(widthSpec,heightSpec);
- }
- void bind(Movie m){
-  title.setText(m.title.isEmpty()?"Movie":m.title);String date;try{date=LocalDate.parse(m.date).format(DateTimeFormatter.ofPattern("EEE, MMM d, uuuu",Locale.US));}catch(Exception ignored){date="Not set";}String time=ReceiptFormat.time(m.minute);
-  when.setText(date);showtime.setText(time);loc.setText(LocationChoices.label(m.location));ticketCount.setText(m.count()+" "+(m.count()==1?"TICKET":"TICKETS"));
-  String artKey=m.poster+"|"+m.title;if(!artKey.equals(boundArt)){boundArt=artKey;bindArt(poster,m.poster,m.title,ImageView.ScaleType.CENTER_CROP);}
-  wireMovieHold(stub,m);wireMovieHold(poster,m);
-  poster.setContentDescription("Expand "+m.title+" poster");poster.setOnClickListener(v->{if(hasImage(m.poster))PosterViewer.show(MainActivity.this,poster,m,imageLoader);else toast("No poster available");});
-  stub.setContentDescription("Open "+m.title+" receipt");
- }
+   pad(loc,4,0,0,0);
+   room.addView(loc,new LinearLayout.LayoutParams(0,-2,1));
+   add(body,room);
+
+   View seam=new View(MainActivity.this){
+    final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    @Override protected void onDraw(Canvas c){
+     float x=getWidth()/2f;
+     paint.setColor(0xff947e69);
+     paint.setStrokeWidth(dp(1));
+     for(int y=dp(10);y<getHeight()-dp(9);y+=dp(7))
+      c.drawLine(x,y,x,y+dp(4),paint);
+     paint.setColor(BG);
+     c.drawCircle(x,0,dp(7),paint);
+     c.drawCircle(x,getHeight(),dp(7),paint);
+    }
+   };
+   stub.addView(seam,new LinearLayout.LayoutParams(dp(14),-1));
+   admission=vertical();
+   admission.setGravity(Gravity.CENTER);
+   pad(admission,1,8,7,8);
+   stub.addView(admission,new LinearLayout.LayoutParams(dp(72),-2));
+   ticketCount=label("",11,ink,true);
+   ticketCount.setGravity(Gravity.CENTER);
+   add(admission,ticketCount);
+   space(admission,5);
+   TextView free=label("FREE",22,wine,true);
+   free.setGravity(Gravity.CENTER);
+   add(admission,free);
+   space(admission,7);
+   bars=new View(MainActivity.this){
+    final Paint paint=new Paint();
+    @Override protected void onDraw(Canvas c){
+     TicketArt.drawBars(c,paint,code,0,0,getWidth(),getHeight());
+    }
+   };
+   admission.addView(bars,new LinearLayout.LayoutParams(-1,dp(19)));
+  }
+
+  private TextView label(String value,float size,int color,boolean bold){
+   TextView view=text(value,size,color,bold);
+   view.setIncludeFontPadding(false);
+   return view;
+  }
+
+  @Override protected void onMeasure(int widthSpec,int heightSpec){
+   int available=MeasureSpec.getSize(widthSpec);
+   // Even pixel widths give an exact 2:3 frame, including split screen.
+   int width=2*Math.round(Math.min(dp(76),available*.185f)/2f);
+   poster.getLayoutParams().width=width;
+   poster.getLayoutParams().height=width*3/2;
+   float font=getResources().getConfiguration().fontScale;
+   admission.getLayoutParams().width=Math.min(Math.round(available*.28f),
+     Math.max(dp(70*Math.min(font,1.45f)),Math.min(dp(86),Math.round(available*.20f))));
+   super.onMeasure(widthSpec,heightSpec);
+  }
+
+  void bind(Movie m){
+   title.setText(m.title.isEmpty()?"Movie":m.title);
+   try{
+    LocalDate day=LocalDate.parse(m.date);
+    String format=day.getYear()==LocalDate.now().getYear()?"EEE, MMM d":"MMM d, uuuu";
+    when.setText(day.format(DateTimeFormatter.ofPattern(format,Locale.US)));
+   }catch(Exception ignored){when.setText("Not set");}
+   showtime.setText(ReceiptFormat.time(m.minute));
+   loc.setText(LocationChoices.label(m.location));
+   ticketCount.setText(m.count()+" "+(m.count()==1?"TICKET":"TICKETS"));
+   // A short screening identifier fits the narrow stub; printed tickets keep their full serial.
+   code=new PrintStrip(m.id,m.tickets).prefix.substring(0,4);
+   bars.invalidate();
+   String artKey=m.poster+"|"+m.title;
+   if(!artKey.equals(boundArt)){
+    boundArt=artKey;
+    artwork.setBackgroundColor(Color.TRANSPARENT);
+    imageLoader.load(artwork,m.poster,dp(80),dp(120));
+   }
+   wireMovieHold(stub,m);
+   wireMovieHold(poster,m);
+   poster.setContentDescription("Expand "+m.title+" poster");
+   poster.setOnClickListener(v->{
+    if(hasImage(m.poster))PosterViewer.show(MainActivity.this,poster,m,imageLoader);
+    else toast("No poster available");
+   });
+   stub.setContentDescription("Open "+m.title+" receipt");
+  }
  }
  private FrameLayout art(String file,String title){FrameLayout frame=new FrameLayout(this);bindArt(frame,file,title,ImageView.ScaleType.CENTER_CROP);return frame;}
  private void bindArt(FrameLayout f,String file,String title,ImageView.ScaleType scale){

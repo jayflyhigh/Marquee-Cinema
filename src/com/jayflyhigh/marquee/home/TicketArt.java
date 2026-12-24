@@ -210,13 +210,18 @@ final class TicketArt {
     private static final int[] CODES={0x034,0x121,0x061,0x160,0x031,0x130,0x070,0x025,0x124,0x064,
             0x109,0x049,0x148,0x019,0x118,0x058,0x085,0x094};
     private void barcode(Canvas c,String id,float y) {
-        float unit=260f/(13*(id.length()+2)), x=20;
         ink(INK);
+        drawBars(c,p,id,20,y,260,22);
+    }
+
+    static void drawBars(Canvas c,Paint p,String id,float x,float y,float width,float height) {
+        float unit=width/(13*(id.length()+2));
+        p.setColor(INK);
         for(int i=-1;i<=id.length();i++) {
             int code=CODES[i<0||i==id.length()?17:"0123456789ABCDEF-".indexOf(id.charAt(i))];
             for(int bit=8;bit>=0;bit--) {
                 float next=x+unit*(1+((code>>bit)&1));
-                if((bit&1)==0)c.drawRect(x,y,next,y+22,p);
+                if((bit&1)==0)c.drawRect(x,y,next,y+height,p);
                 x=next;
             }
             x+=unit;

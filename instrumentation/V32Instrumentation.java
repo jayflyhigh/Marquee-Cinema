@@ -38,8 +38,13 @@ public final class V32Instrumentation extends Instrumentation {
     View count=find(ticket,"1 TICKET",false);
     Rect footer=new Rect();count.getDrawingRect(footer);
     ((ViewGroup)ticket).offsetDescendantRectToMyCoords(count,footer);
-    check(art.left>0 && art.top>0 && art.bottom<footer.top,"ticket paper surrounds poster above admission footer");
-    check(find(ticket,"3:00 PM",false)!=null,"home showtime is legible on its own line");
+    check(art.left>0 && art.top>0 && art.right<footer.left,"poster and admission stub share a horizontal ticket");
+    check(footer.left>ticket.getWidth()*.68f,"admission stub is on right");
+    ImageView image=(ImageView)((ViewGroup)poster).getChildAt(1);
+    check(image.getScaleType()==ImageView.ScaleType.FIT_CENTER,"poster fits without cropping");
+    check(poster.getWidth()*3==poster.getHeight()*2,"exact poster aspect ratio");
+    check(ticket.getHeight()<ticket.getWidth()*.45f,"compact ticket height");
+    check(find(ticket,"3:00 PM",false)!=null,"home showtime is visible");
    });
    clickDescription("Expand Fixture 0 poster");idle();check(stage().equals("home"),"poster does not open receipt");
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);idle();
