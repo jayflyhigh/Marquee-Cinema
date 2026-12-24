@@ -1120,6 +1120,7 @@ public class MainActivity extends Activity {
   initDraft(result);
   if(result.title.isEmpty())editMovie();
  }
+ private String selectorDateLabel(LocalDate d){return (d.equals(LocalDate.now())?"Today":d.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT,Locale.US))+"\n"+d.format(DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US));}
  private String dayLabel(LocalDate d){return (d.equals(LocalDate.now())?"Today, ":d.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT,Locale.US)+", ")+d.format(DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US));}
  private void changeDate(){
   LocalDate today=LocalDate.now();if(day.isBefore(today))day=today;
@@ -1253,12 +1254,12 @@ public class MainActivity extends Activity {
   savedScreening=null;
   if(!draft.date.isEmpty()&&draft.minute>=0)try{space(body,12);savedScreening=text(savedScreeningLabel(),14,WHITE,true);add(body,savedScreening);}catch(Exception ignored){}
   space(body,23);divider(body);space(body,15);add(body,text("Showtimes",23,WHITE,true));space(body,13);
-  LinearLayout selectors=horizontal();selectors.setGravity(Gravity.TOP);dateBtn=button("Date\n"+dayLabel(day),false,()->changeDate());locBtn=button("Location\n"+(location.isEmpty()?"Choose location":location),false,()->selectLocation());for(TextView selector:new TextView[]{dateBtn,locBtn}){selector.setMinHeight(dp(76));selector.setSingleLine(false);selector.setMaxLines(Integer.MAX_VALUE);pad(selector,8,12,8,12);}LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(0,-2,1);a.setMargins(0,0,dp(6),0);selectors.addView(dateBtn,a);LinearLayout.LayoutParams b=new LinearLayout.LayoutParams(0,-2,1);b.setMargins(dp(6),0,0,0);selectors.addView(locBtn,b);add(body,selectors);space(body,22);locHeader=text(LocationChoices.label(location),21,WHITE,true);add(body,locHeader);space(body,8);
+  LinearLayout selectors=horizontal();selectors.setGravity(Gravity.TOP);selectors.setBaselineAligned(false);selectors.setClipChildren(false);selectors.setClipToPadding(false);dateBtn=button("Date\n"+selectorDateLabel(day),false,()->changeDate());locBtn=button("Location\n"+(location.isEmpty()?"Choose location":location),false,()->selectLocation());for(TextView selector:new TextView[]{dateBtn,locBtn}){selector.setMinHeight(dp(96));selector.setIncludeFontPadding(true);selector.setSingleLine(false);selector.setMaxLines(Integer.MAX_VALUE);pad(selector,8,12,8,12);}LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(0,-1,1);a.setMargins(0,0,dp(6),0);selectors.addView(dateBtn,a);LinearLayout.LayoutParams b=new LinearLayout.LayoutParams(0,-1,1);b.setMargins(dp(6),0,0,0);selectors.addView(locBtn,b);add(body,selectors);space(body,22);locHeader=text(LocationChoices.label(location),21,WHITE,true);add(body,locHeader);space(body,8);
   timeContent=vertical();timeContent.setClipChildren(false);timeContent.setClipToPadding(false);pad(timeContent,0,0,0,36);add(body,timeContent);refreshTimes(false);
   final ScrollView view=showView;int y=showScroll;view.post(()->view.scrollTo(0,y));
  }
  private String savedScreeningLabel(){
-  return "Saved: "+dayLabel(LocalDate.parse(draft.date))+" · "+Schedule.time(draft.minute)+" · "+LocationChoices.label(draft.location)+" · "+draft.count()+" tickets";
+  return "Saved: "+dayLabel(LocalDate.parse(draft.date))+" · "+Schedule.time(draft.minute)+" · "+LocationChoices.label(draft.location);
  }
  private void rememberScroll(){if(showView!=null)showScroll=showView.getScrollY();}
  // Date/clock/location changes modify only the existing time grid, not the
@@ -1266,7 +1267,7 @@ public class MainActivity extends Activity {
  private void refreshTimes(boolean keepPosition){
   if(!"showtimes".equals(stage)||showView==null||timeContent==null)return;
   final ScrollView existing=showView;int oldY=existing.getScrollY();clockMinute=System.currentTimeMillis()/60000L;
-  dateBtn.setText("Date\n"+dayLabel(day));locBtn.setText("Location\n"+(location.isEmpty()?"Choose location":location));locHeader.setText(LocationChoices.label(location));if(savedScreening!=null)try{savedScreening.setText(savedScreeningLabel());}catch(Exception ignored){}
+  dateBtn.setText("Date\n"+selectorDateLabel(day));locBtn.setText("Location\n"+(location.isEmpty()?"Choose location":location));locHeader.setText(LocationChoices.label(location));if(savedScreening!=null)try{savedScreening.setText(savedScreeningLabel());}catch(Exception ignored){}
   timeContent.removeAllViews();LocalDateTime now=LocalDateTime.now();
   LinearLayout controls=horizontal();controls.setGravity(Gravity.CENTER_VERTICAL);
   LinearLayout periods=horizontal();periods.setBackground(shape(PANEL,14,LINE));pad(periods,4,4,4,4);
