@@ -60,6 +60,11 @@ public final class V32Instrumentation extends Instrumentation {
    check(stage().equals("tickets")&&movies().length()==120,"cancel retains draft without saving duplicate");
    clickText("Save");idle();awaitDuplicateChoices();
    clickAccessible("Create another screening");idle();
+   check(stage().equals("receipt"),"new purchase has a receipt before collection");
+   if(field(activity,"printer")!=null){
+    clickAccessible("Skip");idle();
+    check(field(activity,"printer")==null&&stage().equals("receipt"),"skip releases printer and keeps receipt");
+   }
    JSONArray films=movies();check(films.length()==121,"duplicate creates independent screening");
    JSONObject originalSaved=null,additional=null;
    for(int i=0;i<films.length();i++){

@@ -66,8 +66,8 @@ public class MainActivity extends Activity {
   boolean exact=MovieReminders.exactAllowed(this);boolean unchanged=exact==lastExactPermission;lastExactPermission=exact;pool.submit(()->MovieReminders.rebuild(getApplicationContext(),unchanged));
   clockHandler.postDelayed(()->{if("home".equals(stage)&&pendingReminderId.isEmpty())maybePromptReminderAccess();},350);
  }
- @Override protected void onPause(){foreground=false;rememberHome();persistDraft();clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);super.onPause();}
- @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);handleIntent(i);}
+ @Override protected void onPause(){foreground=false;if(printer!=null)printer.finish();rememberHome();persistDraft();clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);super.onPause();}
+ @Override protected void onNewIntent(Intent i){super.onNewIntent(i);if(printer!=null)printer.finish();setIntent(i);handleIntent(i);}
  @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingReminderId",pendingReminderId);b.putString("metadataFollowId",metadataFollowId);if("receipt".equals(stage)&&!receiptId.isEmpty()){b.putString("receiptId",receiptId);b.putInt("receiptScroll",receiptView==null?receiptScroll:receiptView.getScrollY());}if(draft!=null&&!"home".equals(stage)&&day!=null){b.putString("draft",draft.json().toString());b.putString("returnReceiptId",returnReceiptId);b.putString("day",day.toString());b.putString("location",location);b.putInt("minute",selectedMinute);b.putBoolean("showPm",showPm);b.putIntArray("counts",counts);b.putString("stage",stage);b.putString("pendingImage",pendingImage);b.putInt("scroll",showView!=null?showView.getScrollY():showScroll);}}
  private void cancelAbandonedDraft(){
   if(draft==null||savedById(draft.id)!=null)return;String prefix=draft.id+"|";
@@ -83,10 +83,68 @@ public class MainActivity extends Activity {
  private Bundle restoreDraft(){
   try{String raw=prefs.getString("draftState","");if(raw.isEmpty())return null;JSONObject j=new JSONObject(raw);Bundle b=new Bundle();b.putString("draft",j.getJSONObject("movie").toString());b.putString("day",j.getString("day"));b.putString("location",j.getString("location"));b.putString("stage",j.getString("stage"));b.putString("returnReceiptId",j.optString("returnReceiptId"));b.putString("pendingImage",j.optString("pendingImage","poster"));b.putInt("minute",j.getInt("minute"));b.putBoolean("showPm",j.getBoolean("pm"));b.putInt("scroll",j.optInt("scroll"));JSONArray a=j.getJSONArray("counts");b.putIntArray("counts",new int[]{a.getInt(0),a.getInt(1),a.getInt(2)});return b;}catch(Exception e){return null;}
  }
+ private TicketPrinter printer;
+ private View outgoingCheckout;
+ private void printingMenu(){
+  LinearLayout box=vertical();final Dialog[] menu={null};
+  add(box,text("Ticket Printing",23,WHITE,true));space(box,10);
+  printSwitch(box,"enabled","Ticket printing animation","Print after saving a new screening",true);
+  printSwitch(box,"sound","Printer sound effects","Use device sound settings",true);
+  printSwitch(box,"haptic","Haptic feedback","Feel the rollers and paper release",true);
+  Switch swipe=printSwitch(box,"swipe","Swipe to collect","Pull or tap the instruction to collect",true);
+  Switch auto=printSwitch(box,"auto","Automatic collection","Collect shortly after printing",false);
+  auto.setOnCheckedChangeListener((v,on)->{
+   prefs.edit().putBoolean("print.auto",on).apply();
+   swipe.setEnabled(!on);
+  });
+  swipe.setEnabled(!auto.isChecked());
+  add(box,text("Printing speed",16,WHITE,true));space(box,8);
+  LinearLayout speed=horizontal();
+  for(String name:new String[]{"Normal","Fast"}){
+   boolean fast=name.equals("Fast");
+   TextView choice=button(name,prefs.getBoolean("print.fast",false)==fast,()->{
+    prefs.edit().putBoolean("print.fast",fast).apply();menu[0].dismiss();printingMenu();
+   });
+   speed.addView(choice,new LinearLayout.LayoutParams(0,-2,1));
+  }
+  add(box,speed);
+  menu[0]=sheet(box,button("Preview animation",true,()->{
+   if(!TicketPrinter.motionAllowed(this)){toast("Animations are disabled in Android settings");return;}
+   menu[0].dismiss();
+   Movie sample=new Movie();
+   if(!movies.isEmpty())sample=movies.get(0);
+   else{
+    sample.id="preview";sample.title="Marquee After Dark";sample.date=LocalDate.now().toString();
+    sample.location="Home Cinema";sample.minute=1200;sample.tickets=new int[]{1,1,0};
+    sample.rating="PG";sample.duration="105";
+   }
+   printTickets(sample,true);
+  }));
+ }
+ private Switch printSwitch(LinearLayout box,String key,String title,String summary,boolean initial){
+  Switch control=switchRow(box,title,summary,prefs.getBoolean("print."+key,initial));
+  control.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("print."+key,on).apply());
+  return control;
+ }
+ private void printTickets(Movie movie,boolean preview){
+  if(printer!=null)return;
+  printer=new TicketPrinter(this,movie,prefs,imageLoader,preview,()->{
+   printer=null;
+   if(outgoingCheckout!=null){
+    outgoingCheckout.animate().cancel();
+    if(outgoingCheckout.getParent() instanceof ViewGroup)((ViewGroup)outgoingCheckout.getParent()).removeView(outgoingCheckout);
+    outgoingCheckout=null;
+   }
+   if(!foreground||isFinishing()||isDestroyed())return;
+   if(preview)printingMenu();else maybePromptReminderAccess();
+  });
+  printer.show();
+ }
  private void backupMenu(){
   LinearLayout box=vertical();
-  add(box,text("Cinema backup",22,WHITE,true));space(box,14);
+  add(box,text("Cinema options",22,WHITE,true));space(box,14);
   final Dialog[] menu={null};
+  menuItem(box,"calendar","Ticket Printing","Animation, sound and collection",ACCENT,()->{menu[0].dismiss();printingMenu();});
   menuItem(box,"export","Export backup","Save your cinema as a ZIP file",ACCENT,()->{menu[0].dismiss();openBackupFile(true);});
   menuItem(box,"restore","Restore backup","Import screenings from a saved backup",WHITE,()->{menu[0].dismiss();openBackupFile(false);});
   menu[0]=sheet(box,button("Cancel",false,()->menu[0].dismiss()));
@@ -160,7 +218,7 @@ public class MainActivity extends Activity {
  private boolean visible(Movie m){return GenreChoices.matches(m.genre,activeGenre);}
  private View ticketIcon(int color){return new View(this){Paint p=new Paint(3);@Override protected void onDraw(Canvas canvas){super.onDraw(canvas);canvas.save();canvas.scale(getWidth()/40f,getHeight()/32f);p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);p.setStrokeJoin(Paint.Join.ROUND);Path path=new Path();path.moveTo(5,5);path.lineTo(35,5);path.lineTo(35,12);path.quadTo(26,16,35,20);path.lineTo(35,27);path.lineTo(5,27);path.lineTo(5,20);path.quadTo(14,16,5,12);path.close();canvas.drawPath(path,p);p.setStrokeWidth(1.5f);for(int y=9;y<27;y+=6)canvas.drawLine(25,y,25,y+3,p);canvas.restore();}};}
  private void home(){
-  rememberHome();if(!activeGenre.equals(homeGenre)){homePosition=0;homeOffset=0;homeGenre=activeGenre;}cancelAbandonedDraft();draft=null;receiptId="";returnReceiptId="";receiptScroll=0;homeListView=null;clearDraft();start("home");LinearLayout header=horizontal();pad(header,22,14,18,8);header.addView(text("Movies",34,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));header.addView(iconButton("⋯","Backup and restore",()->backupMenu()));add(root,header);
+  rememberHome();if(!activeGenre.equals(homeGenre)){homePosition=0;homeOffset=0;homeGenre=activeGenre;}cancelAbandonedDraft();draft=null;receiptId="";returnReceiptId="";receiptScroll=0;homeListView=null;clearDraft();start("home");LinearLayout header=horizontal();pad(header,22,14,18,8);header.addView(text("Movies",34,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));header.addView(iconButton("⋯","Cinema options",()->backupMenu()));add(root,header);
   LinearLayout sub=horizontal();pad(sub,22,0,22,14);sub.addView(text(activeGenre.equals(ALL)?"All movies":activeGenre,14,MUTED,false),new LinearLayout.LayoutParams(0,-2,1));sub.addView(text(movies.size()+" saved",13,MUTED,false));add(root,sub);
   FrameLayout frame=new FrameLayout(this);root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));ArrayList<Movie> filtered=new ArrayList<>();for(Movie m:movies)if(visible(m))filtered.add(m);
   if(movies.isEmpty()){
@@ -587,7 +645,7 @@ public class MainActivity extends Activity {
  private Switch switchRow(LinearLayout box,String title,String summary,boolean on){
   LinearLayout row=horizontal();row.setBackground(shape(PANEL2,13,0));pad(row,13,12,13,12);
   LinearLayout labels=vertical();add(labels,text(title,15,WHITE,true));add(labels,text(summary,12,MUTED,false));row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-  Switch control=new Switch(this);control.setChecked(on);control.setContentDescription(title);control.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{ACCENT,0xffa0a9b2}));control.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff557e75,0xff41464e}));row.addView(control);row.setOnClickListener(v->control.setChecked(!control.isChecked()));add(box,row);space(box,6);return control;
+  Switch control=new Switch(this);control.setChecked(on);control.setContentDescription(title);control.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{ACCENT,0xffa0a9b2}));control.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff557e75,0xff41464e}));row.addView(control);row.setOnClickListener(v->{if(control.isEnabled())control.setChecked(!control.isChecked());});add(box,row);space(box,6);return control;
  }
  private void pickAlarmSound(Movie m){
   pendingReminderId=m.id;Intent intent=new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
@@ -1377,13 +1435,31 @@ public class MainActivity extends Activity {
   menu[0]=sheet(box,button("Cancel",false,()->menu[0].dismiss()));
  }
  private void commitScreening(Movie existing){
-  if(draft==null||!Schedule.available(day,selectedMinute,ZonedDateTime.now())){toast("Choose a future showtime");showtimes();return;}
+  if(draft==null)return;
+  if(!Schedule.available(day,selectedMinute,ZonedDateTime.now())){toast("Choose a future showtime");showtimes();return;}
   draft.date=day.toString();draft.location=location;draft.minute=selectedMinute;draft.tickets=counts.clone();
   for(String genre:splitGenres(draft.genre))addUnique(genres,genre);sortGenres();
   if(existing!=null){
    if(!draft.id.equals(existing.id)){Importer.fillDetails(draft,Importer.detailsOf(existing));if(draft.poster.isEmpty()||manualPoster(existing)){draft.poster=existing.poster;draft.posterOrigin=existing.posterOrigin;draft.posterPolicy=existing.posterPolicy;}if(draft.cover.isEmpty()||manualCover(existing)){draft.cover=existing.cover;draft.coverOrigin=existing.coverOrigin;draft.coverPolicy=existing.coverPolicy;}}
    draft.id=existing.id;draft.reminderEnabled=existing.reminderEnabled;draft.reminderSound=existing.reminderSound;draft.reminderLoop=existing.reminderLoop;movies.set(movies.indexOf(existing),draft);}else movies.add(0,draft);
-  Movie saved=draft;metadataFollowId=saved.id;persist();MovieReminders.dismiss(this,saved.id);MovieReminders.schedule(this,saved);home();toast("Movie saved · "+MovieReminders.summary(this,saved));maybePromptReminderAccess();
+  Movie saved=draft;metadataFollowId=saved.id;persist();MovieReminders.dismiss(this,saved.id);MovieReminders.schedule(this,saved);
+  if(existing==null){
+   View previous=root;
+   openReceipt(saved);
+   if(prefs.getBoolean("print.enabled",true)&&TicketPrinter.motionAllowed(this)){
+    // Cross-fade the outgoing checkout over the live receipt as the slot enters.
+    ViewGroup parent=(ViewGroup)previous.getParent();
+    if(parent!=null)parent.removeView(previous);
+    FrameLayout host=(FrameLayout)root.getParent();
+    previous.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+    host.addView(previous,new FrameLayout.LayoutParams(-1,-1));
+    outgoingCheckout=previous;
+    previous.animate().alpha(0).setDuration(350).withEndAction(()->{host.removeView(previous);outgoingCheckout=null;}).start();
+    printTickets(saved,false);
+   }else maybePromptReminderAccess();
+   return;
+  }
+  home();toast("Movie saved · "+MovieReminders.summary(this,saved));maybePromptReminderAccess();
  }
  @Override public void onBackPressed(){
   switch(BackNavigation.resolve(stage,activeGenre)){
