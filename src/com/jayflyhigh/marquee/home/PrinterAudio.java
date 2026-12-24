@@ -15,7 +15,8 @@ final class PrinterAudio {
         if (enabled) {
             AudioAttributes attributes = new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .setLegacyStreamType(AudioManager.STREAM_SYSTEM).build();
             pool = new SoundPool.Builder().setMaxStreams(3).setAudioAttributes(attributes).build();
         }
         engage = load(context, R.raw.engage);
