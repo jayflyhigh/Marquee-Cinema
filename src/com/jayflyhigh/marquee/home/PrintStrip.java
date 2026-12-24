@@ -33,6 +33,17 @@ final class PrintStrip {
         return (whole + u - .52f * (float)Math.sin(2 * Math.PI * u) / (2 * (float)Math.PI)) / 8;
     }
 
+    // Keep the mechanical cadence on a single ticket. For longer strips
+    // ease into a steady feed so the roller pauses do not magnify into jumps.
+    float feedProgress(float t) {
+        if(count<=1)return advance(t);
+        float u=Math.min(1,Math.max(0,t));
+        float ramp=.15f;
+        if(u<ramp)return u*u/(2*ramp*(1-ramp));
+        if(u>1-ramp)return 1-(1-u)*(1-u)/(2*ramp*(1-ramp));
+        return (u-ramp/2)/(1-ramp);
+    }
+
     // Translate the stock UP by the unprinted length. The leading edge
     // starts at the slot and advances down while the top remains clipped.
     float offset(float feed, float height, float scroll) {

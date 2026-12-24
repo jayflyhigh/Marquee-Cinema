@@ -17,7 +17,11 @@ public class PrintStripTest {
         check(PrintStrip.first(295*300,300)==295);
         check(single.end(0,300,600)==1);
         float last=0;
+        float previous=0;
         for(int i=0;i<=10000;i++){
+            float progress=strip.feedProgress(i/10000f);
+            check(progress>=previous && progress-previous<.00012f);
+            previous=progress;
             float feed=PrintStrip.advance(i/10000f);
             check(feed>=last&&feed<=1);
             last=feed;
@@ -30,6 +34,7 @@ public class PrintStripTest {
             check(Math.abs(single.offset(feed,300,0)+feed*300-300)<.001f);
             check(strip.end(offset,300,640)-PrintStrip.first(offset,300)<=4);
         }
+        check(previous==1 && strip.feedProgress(0)==0);
         check(last==1&&PrintStrip.advance(0)==0);
         check(PrintStrip.resistance(40,50)<40&&PrintStrip.resistance(80,50)>50);
         check(PrintStrip.rebound(0)==1&&PrintStrip.rebound(1)==0);

@@ -137,7 +137,7 @@ final class TicketPrinter extends FrameLayout {
         animatePhase(200,t->pulse=t,()->{
             audio.play(audio.feed,fast?1.75f:1);
             animatePhase(fast?1000:1750,t->{
-                float progress=PrintStrip.advance(t);
+                float progress=strip.feedProgress(t);
                 if((int)(progress*4)>(int)(feed*4))tick(HapticFeedbackConstants.CLOCK_TICK);
                 feed=progress;
             },this::ready);
@@ -174,6 +174,7 @@ final class TicketPrinter extends FrameLayout {
     private void separate() {
         if(!waiting||closed)return;
         waiting=false;
+        paper.stopScroll();
         removeCallbacks(collect);
         instruction.setEnabled(false);
         float initial=pull;
@@ -196,6 +197,7 @@ final class TicketPrinter extends FrameLayout {
         if(closed)return;
         closed=true;
         waiting=false;
+        paper.stopScroll();
         removeCallbacks(collect);
         stopAnimation();
         audio.close();
@@ -210,11 +212,16 @@ final class TicketPrinter extends FrameLayout {
         private final TicketArt art;
         private final ImageView image;
         private Bitmap poster;
-        private float scale,slot,scroll,down,startScroll;
-        private boolean dragging, scrubbing;
+        private final OverScroller fling;
+        private final ViewConfiguration config;
+        private VelocityTracker velocity;
+        private float scale,slot,scroll,down,lastY,rawPull,railGrab;
+        private boolean scrubbing,moved,canTear;
 
         PaperView(Context context,Movie movie,PosterImageLoader loader) {
             super(context);
+            config=ViewConfiguration.get(context);
+            fling=new OverScroller(context);
             art=new TicketArt(movie,strip);
             image=new ImageView(context){
                 @Override public void setImageBitmap(Bitmap bitmap){
@@ -236,6 +243,7 @@ final class TicketPrinter extends FrameLayout {
             scale=Math.min(Math.min(w/388f,dp(420)/352f),h/275f);
             float extra=h-scale*(110+Math.min(art.height*strip.count,art.height+80));
             slot=scale*106+Math.max(0,extra*.32f);
+            fling.forceFinished(true);
             scroll=Math.min(scroll,maxScroll());
         }
 
@@ -273,50 +281,104 @@ final class TicketPrinter extends FrameLayout {
             c.restore();
         }
 
+        private void stopScroll() {
+            fling.forceFinished(true);
+            if(velocity!=null)velocity.recycle();
+            velocity=null;
+        }
+
+        @Override public void computeScroll() {
+            if(waiting && fling.computeScrollOffset()){
+                scroll=Math.min(maxScroll(),Math.max(0,fling.getCurrY()));
+                postInvalidateOnAnimation();
+                if(fling.isFinished())timeout();
+            }
+        }
+
         private void scrub(float y) {
-            scroll=maxScroll()*Math.max(0,Math.min(1,(y-slot)/(getHeight()-slot)));
+            float travel=getHeight()-slot-32*scale;
+            scroll=maxScroll()*Math.max(0,Math.min(1,(y-slot-railGrab)/Math.max(1,travel)));
             invalidate();
+        }
+
+        private void release(boolean cancelled) {
+            int speed=0;
+            if(!cancelled && moved && !scrubbing && pull==0 && velocity!=null){
+                velocity.computeCurrentVelocity(1000,config.getScaledMaximumFlingVelocity());
+                speed=Math.round(-velocity.getYVelocity());
+            }
+            stopScroll();
+            float from=pull;
+            if(from>0)animatePhase(300,t->pull=from*PrintStrip.rebound(t),TicketPrinter.this::idle);
+            else idle();
+            if(Math.abs(speed)>=config.getScaledMinimumFlingVelocity()
+                    && (speed>0 ? scroll<maxScroll() : scroll>0)){
+                fling.fling(0,Math.round(scroll),0,speed,0,0,0,Math.round(maxScroll()));
+                postInvalidateOnAnimation();
+            }
+            timeout();
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
             if(!waiting||automatic)return false;
+            float y=e.getY();
             switch(e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    scrubbing=maxScroll()>0 && e.getX()>getWidth()/2f+145*scale && e.getY()>slot;
-                    if(scrubbing){
-                        removeCallbacks(collect);
-                        stopAnimation();
-                        pull=0;
-                        scrub(e.getY());
-                        return true;
-                    }
-                    if(e.getY()<slot||Math.abs(e.getX()-getWidth()/2f)>150*scale||
-                            e.getY()>slot+strip.count*art.height*scale-scroll+pull)return false;
+                    if(y<slot)return false;
+                    scrubbing=maxScroll()>0 && e.getX()>getWidth()/2f+150*scale;
+                    if(!scrubbing && (Math.abs(e.getX()-getWidth()/2f)>150*scale||
+                            y>slot+strip.count*art.height*scale-scroll+pull))return false;
                     removeCallbacks(collect);
                     stopAnimation();
-                    dragging=true;
-                    down=e.getY();
-                    startScroll=scroll-pull/(1-.35f*pull/threshold());
+                    canTear=scroll==0 && fling.isFinished();
+                    stopScroll();
+                    moved=false;
+                    down=lastY=y;
+                    if(scrubbing){
+                        pull=0;
+                        float thumb=32*scale;
+                        float relative=y-slot-(getHeight()-slot-thumb)*scroll/maxScroll();
+                        railGrab=relative>=0 && relative<=thumb ? relative : thumb/2;
+                        scrub(y);
+                    }else{
+                        rawPull=pull/(1-.35f*pull/threshold());
+                        velocity=VelocityTracker.obtain();
+                        velocity.addMovement(e);
+                    }
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    // A second finger cancels the tear and any fling.
+                    scrubbing=false;
+                    release(true);
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    if(scrubbing){scrub(e.getY());return true;}
-                    if(!dragging)return false;
-                    float distance=e.getY()-down-startScroll;
-                    scroll=Math.min(maxScroll(),Math.max(0,-distance));
-                    pull=PrintStrip.resistance(Math.max(0,distance),threshold());
+                    if(e.getPointerCount()!=1)return true;
+                    if(scrubbing){scrub(y);return true;}
+                    if(velocity==null)return true;
+                    velocity.addMovement(e);
+                    if(!moved){
+                        int slop=config.getScaledTouchSlop();
+                        if(Math.abs(y-down)<=slop)return true;
+                        lastY=down+Math.copySign(slop,y-down);
+                        moved=true;
+                    }
+                    // Incremental deltas let a reversal at either edge respond immediately.
+                    float next=scroll-rawPull-(y-lastY);
+                    lastY=y;
+                    scroll=Math.max(0,Math.min(maxScroll(),next));
+                    if(scroll>0)canTear=false;
+                    rawPull=canTear?Math.max(0,-next):0;
+                    pull=PrintStrip.resistance(rawPull,threshold());
                     invalidate();
-                    if(pull>=threshold()){dragging=false;separate();}
+                    if(pull>=threshold())separate();
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    dragging=false;
-                    if(scrubbing){scrubbing=false;idle();timeout();return true;}
-                    if(e.getActionMasked()==MotionEvent.ACTION_UP&&Math.abs(e.getY()-down)<dp(5))performClick();
-                    if(!waiting)return true;
-                    float from=pull;
-                    if(from>0)animatePhase(300,t->pull=from*PrintStrip.rebound(t),TicketPrinter.this::idle);
-                    else idle();
-                    timeout();
+                    boolean cancelled=e.getActionMasked()==MotionEvent.ACTION_CANCEL;
+                    if(velocity!=null)velocity.addMovement(e);
+                    if(!cancelled&&!moved&&!scrubbing&&velocity!=null)performClick();
+                    if(waiting && (scrubbing||velocity!=null))release(cancelled);
+                    scrubbing=false;
                     return true;
                 default:return true;
             }

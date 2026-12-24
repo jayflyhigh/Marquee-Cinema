@@ -54,7 +54,8 @@ public final class V32Instrumentation extends Instrumentation {
     invoke(activity,"chooseTime",new Class<?>[]{int.class},1277);
    }catch(Exception e){throw new RuntimeException(e);}});idle();
    check(stage().equals("tickets"),"fresh import opens ticket selection");
-   clickDescription("Add Adult ticket");idle();clickText("Save");idle();
+   for(int i=0;i<6;i++)clickDescription("Add Adult ticket");
+   idle();clickText("Save");idle();
    awaitDuplicateChoices();
    clickAccessible("Cancel");idle();
    check(stage().equals("tickets")&&movies().length()==120,"cancel retains draft without saving duplicate");
@@ -98,6 +99,15 @@ public final class V32Instrumentation extends Instrumentation {
    result.putString("stream","\n"+checks+" Marquee Android device checks passed.\n");finish(Activity.RESULT_OK,result);
   }catch(Throwable t){result.putString("stream","\nFAILED: "+android.util.Log.getStackTraceString(t)+"\n");finish(Activity.RESULT_CANCELED,result);}
  }
+ private void swipeStrip(View paper,float from,float to){
+  long start=SystemClock.uptimeMillis()-64;
+  for(int i=0;i<=4;i++){
+   int action=i==0?MotionEvent.ACTION_DOWN:i==4?MotionEvent.ACTION_UP:MotionEvent.ACTION_MOVE;
+   MotionEvent event=MotionEvent.obtain(start,start+16*i,action,paper.getWidth()/2f,from+(to-from)*i/4,0);
+   paper.dispatchTouchEvent(event);
+   event.recycle();
+  }
+ }
  // Android CI disables all animations. Exercise the normal path only on
  // its disposable emulator and restore the original scales even on failure.
  private void verifyPrinting()throws Exception{
@@ -121,10 +131,17 @@ public final class V32Instrumentation extends Instrumentation {
    main(()->{try{
     float x=paper.getWidth()/2f,y=(Float)field(paper,"slot")+16;
     float threshold=(Float)invoke(paper,"threshold",new Class<?>[0]);
+    swipeStrip(paper,y+3*threshold,y+threshold);
+    check((Float)field(paper,"scroll")>0,"upward swipe scrolls the printed strip");
+    check(!((OverScroller)field(paper,"fling")).isFinished(),"release starts a fling");
+    swipeStrip(paper,y,y+6*threshold);
+    check((Float)field(paper,"scroll")==0 && (Float)field(printer,"pull")==0,
+      "scrolling back to the top cannot tear the strip");
+    check((Boolean)field(printer,"waiting"),"viewing the strip leaves it attached");
     long now=SystemClock.uptimeMillis();
     for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP}){
      MotionEvent event=MotionEvent.obtain(now,now+((action==MotionEvent.ACTION_UP)?24:action*6),action,x,
-       action==MotionEvent.ACTION_DOWN?y:y+threshold*1.8f,0);
+       action==MotionEvent.ACTION_DOWN?y:y+threshold*2.1f,0);
      paper.dispatchTouchEvent(event);
      event.recycle();
     }
