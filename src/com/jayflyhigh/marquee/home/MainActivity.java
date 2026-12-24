@@ -26,7 +26,7 @@ import java.util.concurrent.*;
 public class MainActivity extends Activity {
  private static final int BG=0xff101216,PANEL=0xff1b1e24,PANEL2=0xff252a32,WHITE=0xfff6f7f8,MUTED=0xffa9b1bc,ACCENT=0xff9fe4d6,LINE=0xff353c45;
  private static final String ALL=GenreChoices.ALL; private static final int PICK_IMAGE=801,PICK_ALARM=802,ALLOW_NOTIFICATIONS=803,EXPORT_BACKUP=804,IMPORT_BACKUP=805;
- private LinearLayout root,timeContent; private ScrollView showView,receiptView;private ListView homeListView;private int homePosition=0,homeOffset=0;private String homeGenre="";private final PosterImageLoader imageLoader=new PosterImageLoader();private TextView dateBtn,locBtn,locHeader,savedScreening;
+ private LinearLayout root,timeContent; private ScrollView showView,receiptView;private AbsListView homeListView;private int homePosition=0,homeOffset=0;private String homeGenre="";private final PosterImageLoader imageLoader=new PosterImageLoader();private TextView dateBtn,locBtn,locHeader,savedScreening;
  private android.content.SharedPreferences prefs;private final ArrayList<Movie> movies=new ArrayList<>();private final ArrayList<String> genres=new ArrayList<>(),locations=new ArrayList<>();
  private String activeGenre=ALL,stage="home";private Movie draft;private LocalDate day;private String location="Living Room";private int selectedMinute=-1;private boolean showPm=false;private int[] counts={0,0,0};
  private int importToken=0,showScroll=0;private Future<?> importJob;private String pendingImage="poster",pendingReminderId="",receiptId="",returnReceiptId="";private int receiptScroll=0;
@@ -144,6 +144,10 @@ public class MainActivity extends Activity {
   LinearLayout box=vertical();
   add(box,text("Cinema options",22,WHITE,true));space(box,14);
   final Dialog[] menu={null};
+  boolean posters=posterView();
+  menuItem(box,posters?"tickets":"poster",posters?"Ticket View":"Poster View",
+    posters?"Show dates, times and admission stubs":"Browse posters in two columns",ACCENT,
+    ()->{menu[0].dismiss();setPosterView(!posters);});
   menuItem(box,"calendar","Ticket Printing","Animation, sound and collection",ACCENT,()->{menu[0].dismiss();printingMenu();});
   menuItem(box,"export","Export backup","Save your cinema as a ZIP file",ACCENT,()->{menu[0].dismiss();openBackupFile(true);});
   menuItem(box,"restore","Restore backup","Import screenings from a saved backup",WHITE,()->{menu[0].dismiss();openBackupFile(false);});
@@ -218,8 +222,20 @@ public class MainActivity extends Activity {
  private boolean visible(Movie m){return GenreChoices.matches(m.genre,activeGenre);}
  private View ticketIcon(int color){return new View(this){Paint p=new Paint(3);@Override protected void onDraw(Canvas canvas){super.onDraw(canvas);canvas.save();canvas.scale(getWidth()/40f,getHeight()/32f);p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);p.setStrokeJoin(Paint.Join.ROUND);Path path=new Path();path.moveTo(5,5);path.lineTo(35,5);path.lineTo(35,12);path.quadTo(26,16,35,20);path.lineTo(35,27);path.lineTo(5,27);path.lineTo(5,20);path.quadTo(14,16,5,12);path.close();canvas.drawPath(path,p);p.setStrokeWidth(1.5f);for(int y=9;y<27;y+=6)canvas.drawLine(25,y,25,y+3,p);canvas.restore();}};}
  private void home(){
-  rememberHome();if(!activeGenre.equals(homeGenre)){homePosition=0;homeOffset=0;homeGenre=activeGenre;}cancelAbandonedDraft();draft=null;receiptId="";returnReceiptId="";receiptScroll=0;homeListView=null;clearDraft();start("home");LinearLayout header=horizontal();pad(header,22,14,18,8);header.addView(text("Movies",34,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));header.addView(iconButton("⋯","Cinema options",()->backupMenu()));add(root,header);
-  LinearLayout sub=horizontal();pad(sub,22,0,22,14);sub.addView(text(activeGenre.equals(ALL)?"All movies":activeGenre,14,MUTED,false),new LinearLayout.LayoutParams(0,-2,1));sub.addView(text(movies.size()+" saved",13,MUTED,false));add(root,sub);
+  final boolean posters=posterView();
+  rememberHome();if(!activeGenre.equals(homeGenre)){homePosition=0;homeOffset=0;homeGenre=activeGenre;}cancelAbandonedDraft();draft=null;receiptId="";returnReceiptId="";receiptScroll=0;homeListView=null;clearDraft();start("home");LinearLayout header=horizontal();pad(header,22,14,18,8);if(posters){
+   TextView brand=text("Marquee Cinema",14,ACCENT,true);
+   brand.setMaxLines(2);
+   brand.setMaxWidth(SafeArea.contentWidth(this)/3);
+   header.addView(brand);
+   View line=new View(this);
+   line.setBackgroundColor(0xff62656b);
+   LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(dp(1),dp(24));
+   gap.setMargins(dp(12),0,dp(12),0);
+   header.addView(line,gap);
+  }
+  header.addView(text("Movies",posters?24:34,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));header.addView(iconButton("⋯","Cinema options",()->backupMenu()));add(root,header);
+  if(!posters||!activeGenre.equals(ALL)){LinearLayout sub=horizontal();pad(sub,22,0,22,10);sub.addView(text(activeGenre.equals(ALL)?"All movies":activeGenre,14,MUTED,false),new LinearLayout.LayoutParams(0,-2,1));sub.addView(text(movies.size()+" saved",13,MUTED,false));add(root,sub);}
   FrameLayout frame=new FrameLayout(this);root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));ArrayList<Movie> filtered=new ArrayList<>();for(Movie m:movies)if(visible(m))filtered.add(m);
   if(movies.isEmpty()){
    LinearLayout empty=vertical();empty.setGravity(Gravity.CENTER);pad(empty,24,24,24,92);
@@ -233,7 +249,7 @@ public class MainActivity extends Activity {
     "Search Google for a movie or open its page in your browser.",
     "Tap Share on the Google result or in your browser’s menu. Choose Marquee Cinema.",
     "Check the movie details, choose a location and date, then pick a future showtime or tap Custom.",
-    "Select at least one ticket, then tap Save. On the home screen, tap the ticket to see your receipt."
+    "Select at least one ticket, then tap Save. Tap the ticket or ticket icon on the home screen to see your receipt."
    };
    for(int i=0;i<steps.length;i++){
     space(empty,14);
@@ -247,20 +263,157 @@ public class MainActivity extends Activity {
   }else if(filtered.isEmpty()){
    LinearLayout empty=vertical();empty.setGravity(Gravity.CENTER);pad(empty,22,12,22,85);frame.addView(empty,new FrameLayout.LayoutParams(-1,-1));TextView t=text("No movies in this genre",22,WHITE,true);t.setGravity(Gravity.CENTER);add(empty,t);space(empty,12);add(empty,button("Show all movies",false,()->{activeGenre=ALL;persist();home();}));
   }else{
-   ListView list=new ListView(this);pad(list,10,4,10,85);list.setClipToPadding(false);list.setDivider(null);list.setDividerHeight(0);list.setCacheColorHint(Color.TRANSPARENT);list.setSelector(new ColorDrawable(Color.TRANSPARENT));
+   AbsListView list;
+   if(posters){
+    GridView grid=new GridView(this);
+    grid.setNumColumns(2);
+    grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+    grid.setHorizontalSpacing(dp(8));
+    grid.setVerticalSpacing(dp(8));
+    grid.setGravity(Gravity.CENTER_HORIZONTAL);
+    list=grid;
+   }else{
+    ListView tickets=new ListView(this);
+    tickets.setDivider(null);
+    tickets.setDividerHeight(0);
+    list=tickets;
+   }
+   pad(list,12,4,12,12);
+   list.setClipToPadding(false);
+   list.setCacheColorHint(Color.TRANSPARENT);
+   list.setSelector(new ColorDrawable(Color.TRANSPARENT));
    list.setAdapter(new BaseAdapter(){
     public int getCount(){return filtered.size();}
     public Movie getItem(int position){return filtered.get(position);}
     public long getItemId(int position){return position;}
     public View getView(int position,View convert,ViewGroup parent){
+     Movie movie=getItem(position);
+     if(!hasImage(movie.poster))requestPoster(movie,false,false);
+     if(posters){
+      PosterTile tile=convert instanceof PosterTile?(PosterTile)convert:new PosterTile();
+      tile.bind(movie);
+      return tile;
+     }
      MovieRow row=convert instanceof MovieRow?(MovieRow)convert:new MovieRow();
-     Movie movie=getItem(position);row.bind(movie);if(!hasImage(movie.poster))requestPoster(movie,false,false);return row;
+     row.bind(movie);
+     return row;
     }
    });
-   homeListView=list;frame.addView(list,new FrameLayout.LayoutParams(-1,-1));list.setSelectionFromTop(Math.min(homePosition,filtered.size()-1),homeOffset);
+   homeListView=list;
+   frame.addView(list,new FrameLayout.LayoutParams(-1,-1));
+   int index=Math.min(homePosition,filtered.size()-1);
+   list.setSelectionFromTop(posters?index-index%2:index,homeOffset);
   }
-  LinearLayout genre=horizontal();genre.setGravity(Gravity.CENTER);genre.setBackground(shape(ACCENT,22,0));genre.setElevation(dp(7));pad(genre,17,5,17,5);genre.addView(text("≡  Genre",16,BG,true));FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(-2,dp(54),Gravity.BOTTOM|Gravity.END);gp.setMargins(0,0,dp(20),dp(16));frame.addView(genre,gp);genre.setContentDescription("Genre filter");genre.setOnClickListener(v->genreDialog());
-  LinearLayout nav=horizontal();nav.setGravity(Gravity.CENTER);nav.setBackgroundColor(PANEL);LinearLayout inner=horizontal();inner.setGravity(Gravity.CENTER);inner.addView(ticketIcon(ACCENT),new LinearLayout.LayoutParams(dp(38),dp(30)));TextView navLabel=text("Movies",15,ACCENT,true);pad(navLabel,9,0,0,0);inner.addView(navLabel);nav.addView(inner,new LinearLayout.LayoutParams(-1,dp(60)));nav.setOnClickListener(v->{activeGenre=ALL;persist();home();});add(root,nav);
+  LinearLayout nav=horizontal();
+  nav.setBackgroundColor(PANEL);
+  pad(nav,14,7,14,7);
+  LinearLayout moviesTab=horizontal();
+  moviesTab.addView(ticketIcon(ACCENT),new LinearLayout.LayoutParams(dp(31),dp(26)));
+  TextView moviesLabel=text("Movies",17,ACCENT,true);
+  pad(moviesLabel,7,0,0,0);
+  moviesTab.addView(moviesLabel);
+  moviesTab.setMinimumHeight(dp(48));
+  moviesTab.setOnClickListener(v->{activeGenre=ALL;persist();home();});
+  nav.addView(moviesTab,new LinearLayout.LayoutParams(0,-2,1));
+  LinearLayout genre=horizontal();
+  genre.setGravity(Gravity.CENTER);
+  genre.setBackground(shape(ACCENT,24,0));
+  genre.setMinimumHeight(dp(48));
+  pad(genre,18,5,18,5);
+  genre.addView(menuIcon("filter",BG),new LinearLayout.LayoutParams(dp(20),dp(20)));
+  TextView label=text("Genre",16,BG,true);
+  pad(label,7,0,0,0);
+  genre.addView(label);
+  genre.setContentDescription("Genre filter");
+  genre.setOnClickListener(v->genreDialog());
+  nav.addView(genre);
+  add(root,nav);
+ }
+
+ private boolean posterView(){return prefs.getBoolean("posterView",true);}
+
+ private void setPosterView(boolean enabled){
+  // Keep the first visible screening, but offsets do not transfer across row heights.
+  rememberHome();
+  homeListView=null;
+  homeOffset=0;
+  prefs.edit().putBoolean("posterView",enabled).putInt("homeOffset",0).apply();
+  home();
+ }
+
+ private final class PosterTile extends FrameLayout {
+  final TextView fallback;
+  final ImageView image;
+  final View ticket;
+  String boundFile=null;
+
+  PosterTile(){
+   super(MainActivity.this);
+   setLayoutParams(new AbsListView.LayoutParams(-1,-2));
+   setBackground(shape(PANEL2,8,LINE));
+   setClipToOutline(true);
+   fallback=text("",17,WHITE,true);
+   fallback.setGravity(Gravity.CENTER);
+   pad(fallback,12,16,12,48);
+   fallback.setMaxLines(6);
+   fallback.setEllipsize(TextUtils.TruncateAt.END);
+   addView(fallback,new FrameLayout.LayoutParams(-1,-1));
+   image=new ImageView(MainActivity.this){
+    @Override public void setImageBitmap(Bitmap bitmap){
+     super.setImageBitmap(bitmap);
+     fallback.setVisibility(bitmap==null?VISIBLE:INVISIBLE);
+    }
+   };
+   image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+   addView(image,new FrameLayout.LayoutParams(-1,-1));
+   // The tap target extends beyond the small, translucent badge.
+   ticket=new View(MainActivity.this){
+    final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Path stub=new Path();
+    @Override protected void onDraw(Canvas c){
+     c.save();
+     c.scale(getWidth()/48f,getHeight()/48f);
+     ink.setColor(isPressed()||isFocused()?0xff294d48:0xe30a0d10);
+     c.drawCircle(24,24,18,ink);
+     c.rotate(-23,24,24);
+     stub.rewind();
+     stub.moveTo(13,17);stub.lineTo(35,17);stub.lineTo(35,22);
+     stub.quadTo(30,24,35,26);stub.lineTo(35,31);stub.lineTo(13,31);
+     stub.lineTo(13,26);stub.quadTo(18,24,13,22);stub.close();
+     ink.setColor(0xff70f4af);
+     c.drawPath(stub,ink);
+     ink.setColor(BG);
+     for(int y=18;y<30;y+=4)c.drawRect(27,y,28.5f,y+2.5f,ink);
+     c.restore();
+    }
+   };
+   FrameLayout.LayoutParams badge=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM|Gravity.END);
+   badge.setMargins(dp(2),dp(2),dp(2),dp(2));
+   addView(ticket,badge);
+  }
+
+  @Override protected void onMeasure(int widthSpec,int heightSpec){
+   int width=MeasureSpec.getSize(widthSpec);
+   super.onMeasure(widthSpec,MeasureSpec.makeMeasureSpec(Math.round(width*1.5f),MeasureSpec.EXACTLY));
+  }
+
+  void bind(Movie movie){
+   fallback.setText(movie.title.isEmpty()?"Movie":movie.title);
+   if(!Objects.equals(boundFile,movie.poster)){
+    boundFile=movie.poster;
+    fallback.setVisibility(VISIBLE);
+    int width=Math.max(1,Math.min(840,SafeArea.contentWidth(MainActivity.this)/2));
+    imageLoader.load(image,boundFile,width,width*3/2);
+   }
+   wireMovieHold(this,movie);
+   setContentDescription("Expand "+movie.title+" poster");
+   setOnClickListener(v->{
+    if(hasImage(movie.poster))PosterViewer.show(MainActivity.this,this,movie,imageLoader);
+    else toast("No poster available");
+   });
+   wireMovieHold(ticket,movie);
+   ticket.setContentDescription("Open "+movie.title+" receipt");
+  }
  }
  /** A movie-specific, cinema-ticket-inspired stub. All fields are
   * calculated from the saved screening instead of baked into a picture. */
@@ -715,7 +868,9 @@ public class MainActivity extends Activity {
  private View menuIcon(String type,int color){
   return new View(this){Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
    @Override protected void onDraw(Canvas c){c.save();float scale=Math.min(getWidth(),getHeight())/24f;c.translate((getWidth()-24*scale)/2,(getHeight()-24*scale)/2);c.scale(scale,scale);p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.65f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
-    if(type.equals("alarm")){c.drawCircle(12,13,7,p);c.drawLine(12,13,12,9,p);c.drawLine(12,13,15,14.5f,p);c.drawLine(4,5,7,2.5f,p);c.drawLine(17,2.5f,20,5,p);c.drawLine(7,19,5,21,p);c.drawLine(17,19,19,21,p);}
+    if(type.equals("filter")){c.drawLine(3,5,21,5,p);c.drawLine(3,5,10,13,p);c.drawLine(21,5,14,13,p);c.drawLine(10,13,10,18,p);c.drawLine(14,13,14,20,p);c.drawLine(10,18,14,20,p);}
+    else if(type.equals("tickets")){c.drawRoundRect(2,5,22,19,2,2,p);c.drawLine(16,6,16,9,p);c.drawLine(16,11,16,13,p);c.drawLine(16,15,16,18,p);}
+    else if(type.equals("alarm")){c.drawCircle(12,13,7,p);c.drawLine(12,13,12,9,p);c.drawLine(12,13,15,14.5f,p);c.drawLine(4,5,7,2.5f,p);c.drawLine(17,2.5f,20,5,p);c.drawLine(7,19,5,21,p);c.drawLine(17,19,19,21,p);}
     else if(type.equals("export")||type.equals("restore")){
      boolean up=type.equals("export");float tip=up?3:15,wing=up?8:10;
      c.drawLine(12,3,12,15,p);c.drawLine(7,wing,12,tip,p);c.drawLine(17,wing,12,tip,p);

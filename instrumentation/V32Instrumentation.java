@@ -25,6 +25,7 @@ public final class V32Instrumentation extends Instrumentation {
    activity=startActivitySync(intent);idle();
    check(stage().equals("home"),"launch Movies");
    posterGestures();
+   posterLibrary();
    ListView list=(ListView)field(activity,"homeListView");check(list!=null&&list.getAdapter().getCount()==120&&list.getChildCount()<120,"home list virtualized");
    main(()->{
     View row=list.getChildAt(0);
@@ -303,6 +304,35 @@ public final class V32Instrumentation extends Instrumentation {
   context.getSharedPreferences("marquee_reminders",0).edit().clear().commit();
  }
  /** Exercise the real View with pointer IDs, including lifting the first finger. */
+ private void posterLibrary()throws Exception{
+  GridView grid=(GridView)field(activity,"homeListView");
+  check(grid.getNumColumns()==2 && grid.getCount()==120,"poster grid is the default");
+  check(grid.getChildCount()<120,"poster grid recycles offscreen artwork");
+  main(()->{
+   View tile=grid.getChildAt(0);
+   check(Math.abs(tile.getWidth()*1.5f-tile.getHeight())<=1,"poster grid keeps 2:3 frames");
+   View badge=find(tile,"Open Fixture 0 receipt",true);
+   check(badge!=null && badge.getLeft()>tile.getWidth()/2 && badge.getTop()>tile.getHeight()/2,
+      "ticket target in bottom right");
+   check(badge.getWidth()>=Math.round(48*tile.getResources().getDisplayMetrics().density),"ticket target at least 48dp");
+   check(tile.isLongClickable(),"poster supports movie options");
+  });
+  clickDescription("Expand Fixture 0 poster");idle();
+  check(stage().equals("home"),"expanding artwork leaves library in place");
+  sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);idle();
+  clickDescription("Open Fixture 0 receipt");idle();
+  check(stage().equals("receipt"),"grid badge opens receipt");
+  sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();
+  check(field(activity,"homeListView") instanceof GridView,"Back returns to posters");
+  SharedPreferences prefs=context.getSharedPreferences("marquee",0);
+  clickDescription("Cinema options");idle();clickAccessible("Ticket View");idle();
+  check(!prefs.getBoolean("posterView",true),"ticket preference saved");
+  clickDescription("Cinema options");idle();clickAccessible("Poster View");idle();
+  check(prefs.getBoolean("posterView",false) && field(activity,"homeListView") instanceof GridView,
+     "poster preference saved");
+  clickDescription("Cinema options");idle();clickAccessible("Ticket View");idle();
+  check("Drama".equals(field(activity,"activeGenre")),"switching views retains the genre");
+ }
  private void posterGestures(){
   main(()->{
    try{
