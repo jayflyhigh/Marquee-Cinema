@@ -327,7 +327,7 @@ public class MainActivity extends Activity {
   add(root,nav);
  }
 
- private boolean posterView(){return true;}
+ private boolean posterView(){return false;}
 
  private void setPosterView(boolean enabled){
   // Keep the first visible screening, but offsets do not transfer across row heights.
