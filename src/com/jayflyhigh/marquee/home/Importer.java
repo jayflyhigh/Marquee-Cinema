@@ -205,6 +205,33 @@ public class Importer {
     }
    }
   });
+  // Independent structured film catalog; full-text search is not limited to autocomplete.
+  sources.add(publish->{
+   String endpoint="https://www.wikidata.org/w/api.php?";
+   String term=ShareImport.catalogQuery(query);
+   String search=URLEncoder.encode(term+" haswbstatement:P4947","UTF-8");
+   String url=endpoint+"action=query&list=search&srnamespace=0&srlimit=50&format=json&srsearch="+search;
+   JSONObject response=new JSONObject(new String(NetworkSafety.download(url,"MarqueeCinema/3.2","application/json",1000000,5000),"UTF-8"));
+   JSONArray hits=object(response,"query").optJSONArray("search");
+   if(hits==null)return;
+   List<String> ids=new ArrayList<>();
+   for(int j=0;j<hits.length();j++){JSONObject hit=hits.optJSONObject(j);if(hit!=null&&hit.optString("title").matches("Q[0-9]+"))ids.add(hit.optString("title"));}
+   if(ids.isEmpty())return;
+   String detail=endpoint+"action=wbgetentities&format=json&languages=en&props=labels%7Cclaims&ids="+URLEncoder.encode(String.join("|",ids),"UTF-8");
+   JSONObject entities=object(new JSONObject(new String(NetworkSafety.download(detail,"MarqueeCinema/3.2","application/json",6000000,6000),"UTF-8")),"entities");
+   List<MovieSuggestions.Option> options=new ArrayList<>();
+   for(String id:ids){
+    JSONObject item=object(entities,id),claims=object(item,"claims");
+    String title=object(object(item,"labels"),"en").optString("value");
+    String imdb=wikiClaim(claims,"P345"),tmdb=wikiClaim(claims,"P4947"),date=wikiClaim(claims,"P577");
+    String year=PosterSearch.releaseYear("",date);
+    if(title.isEmpty()||year.isEmpty()||!tmdb.matches("[0-9]+"))continue;
+    String im=imdb.matches("tt[0-9]+")?"https://www.imdb.com/title/"+imdb+"/":"";
+    String tm="https://www.themoviedb.org/movie/"+tmdb;
+    options.add(new MovieSuggestions.Option(title,year,im,tm,tm,"",new MovieDetails("","","","",year),1));
+   }
+   publish.accept(options);
+  });
   List<MovieSuggestions.Option> results=new ArrayList<>();
   if(cached!=null)results.addAll(cached);
   ParallelLookup.collect(sources,15000,0,options->{
@@ -214,6 +241,16 @@ public class Importer {
    return false;
   });
   return MovieSuggestions.rank(query,results,MovieSuggestions.LIMIT);
+ }
+ private static String wikiClaim(JSONObject claims,String property){
+  JSONArray values=claims.optJSONArray(property);if(values==null)return "";
+  for(int i=0;i<values.length();i++){
+   JSONObject snak=object(values.optJSONObject(i),"mainsnak");
+   Object value=object(snak,"datavalue").opt("value");
+   if(value instanceof String)return (String)value;
+   if(value instanceof JSONObject){String time=((JSONObject)value).optString("time");if(!time.isEmpty())return time;}
+  }
+  return "";
  }
  static Movie suggestionDraft(MovieSuggestions.Option option){
   Movie m=new Movie();m.id=UUID.randomUUID().toString();m.title=option.title;m.release=option.year;
