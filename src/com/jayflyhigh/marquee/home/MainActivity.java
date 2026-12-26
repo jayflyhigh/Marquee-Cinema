@@ -598,8 +598,8 @@ public class MainActivity extends Activity {
   LinearLayout nav=horizontal();nav.setBackgroundColor(PANEL);pad(nav,5,1,5,1);
   nav.addView(homeTab("Showtimes","calendar",homeMode.equals("showtimes"),false,()->selectHomeMode("showtimes")),new LinearLayout.LayoutParams(0,-2,1));
   nav.addView(homeTab("Movies","poster",homeMode.equals("movies"),false,()->selectHomeMode("movies")),new LinearLayout.LayoutParams(0,-2,1));
-  nav.addView(homeTab("Add movie","add",false,true,this::addMovieDialog),new LinearLayout.LayoutParams(0,-2,1));
-  nav.addView(homeTab("Receipts","receipt",homeMode.equals("receipts"),false,()->selectHomeMode("receipts")),new LinearLayout.LayoutParams(0,-2,1));add(root,nav);
+  nav.addView(homeTab("Receipts","receipt",homeMode.equals("receipts"),false,()->selectHomeMode("receipts")),new LinearLayout.LayoutParams(0,-2,1));
+  nav.addView(homeTab("Add movie","add",false,true,this::addMovieDialog),new LinearLayout.LayoutParams(0,-2,1));add(root,nav);
  }
  private FrameLayout homePoster(){
   FrameLayout poster=new FrameLayout(this);poster.setBackground(shape(PANEL2,6,0));poster.setClipToOutline(true);

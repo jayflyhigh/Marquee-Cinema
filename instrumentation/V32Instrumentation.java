@@ -24,6 +24,7 @@ public final class V32Instrumentation extends Instrumentation {
    Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(context.getPackageName(),"com.jayflyhigh.marquee.home.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
    activity=startActivitySync(intent);idle();
    check(stage().equals("home"),"launch Movies");
+   main(()->{try{ViewGroup root=(ViewGroup)field(activity,"root");ViewGroup tabs=(ViewGroup)root.getChildAt(root.getChildCount()-1);String[] order={"Showtimes","Movies","Receipts","Add movie"};check(tabs.getChildCount()==order.length,"four bottom navigation tabs");for(int i=0;i<order.length;i++)check(order[i].contentEquals(tabs.getChildAt(i).getContentDescription()),"tab position "+i+": "+order[i]);}catch(Exception e){throw new RuntimeException(e);}});
    offlineCatalog();
    liveMovieSuggestions();
    printerVolumeSetting();
