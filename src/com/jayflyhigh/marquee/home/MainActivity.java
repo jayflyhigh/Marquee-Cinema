@@ -32,6 +32,8 @@ public class MainActivity extends Activity {
  private int importToken=0,showScroll=0;private Future<?> importJob;private String pendingImage="poster",pendingReminderId="",receiptId="",returnReceiptId="";private int receiptScroll=0;
  private boolean lastExactPermission,notificationPromptActive=false,backupBusy=false;
  private Dialog genreMenu;private GenreAdapter genreAdapter;
+ private MovieSearchSheet movieSearch;
+ private final ExecutorService suggestionPool=Executors.newFixedThreadPool(2);
  private final ExecutorService pool=Executors.newFixedThreadPool(3);
  private final ExecutorService artPool=Executors.newFixedThreadPool(3);
  
@@ -62,11 +64,11 @@ public class MainActivity extends Activity {
   if(state!=null&&state.containsKey("draft"))try{returnReceiptId=state.getString("returnReceiptId","");draft=new Movie(new JSONObject(state.getString("draft")));day=LocalDate.parse(state.getString("day"));if(day.isBefore(LocalDate.now()))day=LocalDate.now();location=state.getString("location",LocationChoices.first(locations));selectedMinute=state.getInt("minute",-1);showPm=state.getBoolean("showPm",Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now()));counts=state.getIntArray("counts");if(counts==null)counts=new int[]{0,0,0};showScroll=state.getInt("scroll",0);pendingImage="poster";requestArtwork(draft,false);if("tickets".equals(state.getString("stage"))&&selectedMinute>=0)tickets();else showtimes();handleIntent(getIntent());return;}catch(Exception ignored){}
   String pending=prefs.getString("pendingImport","");if(!pending.isEmpty()&&!Intent.ACTION_SEND.equals(getIntent().getAction())&&!Intent.ACTION_SEND_MULTIPLE.equals(getIntent().getAction())){importMovie(pending);return;}home();handleIntent(getIntent());
  }
- @Override protected void onResume(){super.onResume();foreground=true;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.post(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);clockHandler.postDelayed(clockRefresh,1000);
+ @Override protected void onResume(){super.onResume();foreground=true;if(movieSearch!=null)movieSearch.refresh();clockHandler.removeCallbacks(metadataRetryTick);clockHandler.post(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);clockHandler.postDelayed(clockRefresh,1000);
   boolean exact=MovieReminders.exactAllowed(this);boolean unchanged=exact==lastExactPermission;lastExactPermission=exact;pool.submit(()->MovieReminders.rebuild(getApplicationContext(),unchanged));
   clockHandler.postDelayed(()->{if("home".equals(stage)&&pendingReminderId.isEmpty())maybePromptReminderAccess();},350);
  }
- @Override protected void onPause(){foreground=false;if(printer!=null)printer.finish();rememberHome();persistDraft();clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);super.onPause();}
+ @Override protected void onPause(){foreground=false;if(movieSearch!=null)movieSearch.cancelPending();if(printer!=null)printer.finish();rememberHome();persistDraft();clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);super.onPause();}
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);if(printer!=null)printer.finish();setIntent(i);handleIntent(i);}
  @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingReminderId",pendingReminderId);b.putString("metadataFollowId",metadataFollowId);if("receipt".equals(stage)&&!receiptId.isEmpty()){b.putString("receiptId",receiptId);b.putInt("receiptScroll",receiptView==null?receiptScroll:receiptView.getScrollY());}if(draft!=null&&!"home".equals(stage)&&day!=null){b.putString("draft",draft.json().toString());b.putString("returnReceiptId",returnReceiptId);b.putString("day",day.toString());b.putString("location",location);b.putInt("minute",selectedMinute);b.putBoolean("showPm",showPm);b.putIntArray("counts",counts);b.putString("stage",stage);b.putString("pendingImage",pendingImage);b.putInt("scroll",showView!=null?showView.getScrollY():showScroll);}}
  private void cancelAbandonedDraft(){
@@ -227,7 +229,7 @@ public class MainActivity extends Activity {
  private TextView iconButton(String s,String desc,Runnable a){TextView t=text(s,26,WHITE,false);t.setGravity(Gravity.CENTER);t.setMinWidth(dp(44));t.setMinHeight(dp(44));t.setContentDescription(desc);t.setOnClickListener(v->a.run());t.setFocusable(true);return t;}
  private void refreshHomeRows(){if(homeListView!=null&&homeListView.getAdapter() instanceof BaseAdapter)((BaseAdapter)homeListView.getAdapter()).notifyDataSetChanged();}
  private void rememberHome(){if(homeListView!=null){homePosition=homeListView.getFirstVisiblePosition();View first=homeListView.getChildAt(0);homeOffset=first==null?0:first.getTop()-homeListView.getPaddingTop();prefs.edit().putInt("homePosition",homePosition).putInt("homeOffset",homeOffset).apply();}}
- private void start(String state){closePanelReader();if("home".equals(stage)&&homeListView!=null)rememberHome();if(!"home".equals(state)&&genreMenu!=null)genreMenu.dismiss();if(!"artwork".equals(state)&&artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}stage=state;persistDraft();root=vertical();root.setBackgroundColor(BG);FrameLayout container=new FrameLayout(this);if(posterWeb!=null){if(posterWeb.getParent() instanceof ViewGroup)((ViewGroup)posterWeb.getParent()).removeView(posterWeb);container.addView(posterWeb,new FrameLayout.LayoutParams(-1,-1));}container.addView(root,new FrameLayout.LayoutParams(-1,-1));SafeArea.attach(container,root);setContentView(container);
+ private void start(String state){closeMovieSearch();closePanelReader();if("home".equals(stage)&&homeListView!=null)rememberHome();if(!"home".equals(state)&&genreMenu!=null)genreMenu.dismiss();if(!"artwork".equals(state)&&artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}stage=state;persistDraft();root=vertical();root.setBackgroundColor(BG);FrameLayout container=new FrameLayout(this);if(posterWeb!=null){if(posterWeb.getParent() instanceof ViewGroup)((ViewGroup)posterWeb.getParent()).removeView(posterWeb);container.addView(posterWeb,new FrameLayout.LayoutParams(-1,-1));}container.addView(root,new FrameLayout.LayoutParams(-1,-1));SafeArea.attach(container,root);setContentView(container);
   container.requestApplyInsets();if(!"showtimes".equals(state)){showView=null;timeContent=null;}if(!"receipt".equals(state))receiptView=null;if(!"home".equals(state))homeListView=null;}
  private ScrollView scroller(LinearLayout content){ScrollView s=new ScrollView(this);s.setClipToPadding(false);s.setVerticalScrollBarEnabled(false);s.setFillViewport(false);s.addView(content,new ScrollView.LayoutParams(-1,-2));return s;}
  private void titleBar(String title,Runnable back){LinearLayout row=horizontal();pad(row,12,8,16,8);if(back!=null)row.addView(iconButton("‹","Back",back),new LinearLayout.LayoutParams(dp(44),dp(48)));row.addView(text(title,28,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));add(root,row);}
@@ -264,13 +266,164 @@ public class MainActivity extends Activity {
  }
  private void addMovieDialog(){addMovieDialog("",false);}
  private void addMovieDialog(String initial,boolean failed){
-  LinearLayout box=vertical();add(box,text("Add a movie",24,WHITE,true));space(box,10);
-  add(box,text(failed?"Try another word or add the movie’s release year.":"Type any part of a movie title or paste a link. Exact spelling is not required.",14,MUTED,false));space(box,12);
-  EditText query=editField("Movie title or link",initial,false);add(box,query);space(box,12);
-  final Dialog[] menu={null};
-  add(box,button("Find movie",true,()->{String value=query.getText().toString().trim();if(value.isEmpty()){query.setError("Enter a movie title or link");return;}menu[0].dismiss();importMovie(Importer.findUrl(value).isEmpty()?ShareImport.typedSearch(value):value);}));
-  space(box,9);add(box,button("Search Google instead",false,()->{menu[0].dismiss();openLink("https://www.google.com/");}));
-  menu[0]=sheet(box);
+  closeMovieSearch();
+  movieSearch=new MovieSearchSheet(initial,failed);
+  movieSearch.open();
+ }
+ private void closeMovieSearch(){if(movieSearch!=null)movieSearch.dismiss();}
+ private void selectMovieSuggestion(MovieSuggestions.Option option){
+  // The selected record is already verified. Do not run automatic title
+  // identification again or let a search page replace the selected version.
+  importToken++;if(importJob!=null)importJob.cancel(true);
+  cancelAbandonedDraft();clearDraft();
+  initDraft(Importer.suggestionDraft(option));
+ }
+
+ /** A keyboard-first search dialog: only the results area scrolls, while the
+  * field and Find action remain pinned above the IME on all screen sizes. */
+ private final class MovieSearchSheet {
+  final Dialog dialog;
+  final EditText query;
+  final ListView list;
+  final TextView status;
+  final SuggestionAdapter adapter;
+  final boolean failed;
+  Runnable pending;Future<?> job;int generation;
+  MovieSearchSheet(String initial,boolean failed){
+   this.failed=failed;
+   dialog=new Dialog(MainActivity.this,com.jayflyhigh.marquee.cinema.R.style.AppTheme);
+   dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+   FrameLayout container=new FrameLayout(MainActivity.this);container.setBackgroundColor(BG);
+   LinearLayout safe=vertical();container.addView(safe,new FrameLayout.LayoutParams(-1,-1));
+   LinearLayout screen=vertical();screen.setBackgroundColor(BG);safe.addView(screen,new LinearLayout.LayoutParams(-1,-1));
+   LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);pad(header,16,8,8,6);
+   header.addView(text("Add a movie",23,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+   TextView google=text("Google",13,ACCENT,true);pad(google,12,10,12,10);google.setMinHeight(dp(44));google.setGravity(Gravity.CENTER);
+   google.setContentDescription("Search Google instead");google.setFocusable(true);google.setOnClickListener(v->{dismiss();openLink("https://www.google.com/");});header.addView(google);
+   header.addView(iconButton("×","Close movie search",this::dismiss));add(screen,header);divider(screen);
+   FrameLayout results=new FrameLayout(MainActivity.this);screen.addView(results,new LinearLayout.LayoutParams(-1,0,1));
+   list=new ListView(MainActivity.this);list.setContentDescription("Movie suggestions");list.setDivider(new ColorDrawable(LINE));list.setDividerHeight(dp(1));list.setCacheColorHint(Color.TRANSPARENT);list.setVerticalScrollBarEnabled(true);
+   list.setPadding(dp(14),0,dp(14),0);list.setClipToPadding(false);
+   results.addView(list,new FrameLayout.LayoutParams(-1,-1));
+   status=text("Type a movie title to see suggestions.",15,MUTED,false);status.setGravity(Gravity.CENTER);pad(status,28,12,28,12);results.addView(status,new FrameLayout.LayoutParams(-1,-1));
+   adapter=new SuggestionAdapter();list.setAdapter(adapter);list.setEmptyView(status);
+   divider(screen);
+   LinearLayout footer=horizontal();footer.setGravity(Gravity.CENTER_VERTICAL);footer.setBackgroundColor(PANEL);pad(footer,14,10,14,10);
+   query=editField("Movie title or link",initial,false);
+   query.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+   query.setSingleLine(true);query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH|android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+   query.setContentDescription("Search movie title or link");
+   footer.addView(query,new LinearLayout.LayoutParams(0,-2,1));
+   TextView find=button("Find",true,this::submit);find.setMinHeight(dp(50));
+   LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(dp(74),-2);fp.leftMargin=dp(9);footer.addView(find,fp);
+   add(screen,footer);
+   list.setOnItemClickListener((parent,view,position,id)->{
+    Object tagged=view.getTag();
+    if(tagged instanceof MovieSuggestions.Option&&MovieSuggestions.score(query.getText().toString(),(MovieSuggestions.Option)tagged)>0){
+     MovieSuggestions.Option option=(MovieSuggestions.Option)tagged;dismiss();selectMovieSuggestion(option);
+    }
+   });
+   dialog.setContentView(container);dialog.setCanceledOnTouchOutside(false);
+   Window w=dialog.getWindow();
+   if(w!=null){
+    w.setBackgroundDrawable(new ColorDrawable(BG));w.setStatusBarColor(BG);w.setNavigationBarColor(BG);
+    w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+    SafeArea.configure(w);SafeArea.attach(container,safe);
+   }
+   query.addTextChangedListener(new TextWatcher(){
+    public void beforeTextChanged(CharSequence text,int start,int count,int after){}
+    public void onTextChanged(CharSequence text,int start,int before,int count){refresh();}
+    public void afterTextChanged(Editable value){}
+   });
+   query.setOnEditorActionListener((v,action,event)->{
+    if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH||(event!=null&&event.getKeyCode()==KeyEvent.KEYCODE_ENTER&&event.getAction()==KeyEvent.ACTION_UP)){submit();return true;}
+    return false;
+   });
+   dialog.setOnDismissListener(d->{cancelPending();if(movieSearch==this)movieSearch=null;});
+  }
+  void open(){
+   dialog.show();Window w=dialog.getWindow();if(w!=null)w.setLayout(-1,-1);
+   query.requestFocus();query.setSelection(query.length());
+   query.post(()->{if(movieSearch==this&&dialog.isShowing()){
+    query.requestApplyInsets();
+    ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(query,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+   }});
+   refresh();
+  }
+  void dismiss(){
+   if(movieSearch==this)movieSearch=null;
+   cancelPending();if(dialog.isShowing()){
+    ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(),0);
+    dialog.dismiss();
+   }
+  }
+  void cancelPending(){
+   generation++;
+   if(pending!=null){clockHandler.removeCallbacks(pending);pending=null;}
+   if(job!=null){job.cancel(true);job=null;}
+  }
+  boolean current(int version){return movieSearch==this&&dialog.isShowing()&&!isDestroyed()&&!isFinishing()&&version==generation;}
+  void submit(){
+   String value=query.getText().toString().trim();
+   if(value.isEmpty()){query.setError("Enter a movie title or link");return;}
+   dismiss();importMovie(Importer.findUrl(value).isEmpty()?ShareImport.typedSearch(value):value);
+  }
+  List<MovieSuggestions.Option> local(String input){
+   if(MovieSuggestions.hint(input).isEmpty())return Collections.emptyList();
+   List<MovieSuggestions.Option> candidates=new ArrayList<>();
+   for(Movie saved:movies){
+    String year=PosterSearch.releaseYear(saved.title,saved.release);
+    if(year.isEmpty())continue;
+    candidates.add(new MovieSuggestions.Option(saved.title,year,saved.imdbUrl,saved.tmdbUrl,saved.link,"",new MovieDetails("","","","",year),1));
+   }
+   candidates.addAll(Importer.cachedSuggestions(input));
+   return MovieSuggestions.rank(input,candidates,MovieSuggestions.LIMIT);
+  }
+  void render(String input,List<MovieSuggestions.Option> local,List<MovieSuggestions.Option> remote,boolean loading){
+   List<MovieSuggestions.Option> options=new ArrayList<>(local);options.addAll(remote);
+   adapter.replace(MovieSuggestions.rank(input,options,MovieSuggestions.LIMIT));
+   if(input.isEmpty())status.setText(failed?"Try another word or add the release year.":"Type a movie title to see suggestions.");
+   else if(!Importer.findUrl(input).isEmpty())status.setText("Tap Find to import this link.");
+   else if(!MovieSuggestions.online(input))status.setText(input.length()<2?"Keep typing to see suggestions.":"Tap Find to search for this movie.");
+   else status.setText(loading?"Finding movies…":"No suggestions. Tap Find to search anyway.");
+  }
+  void refresh(){
+   cancelPending();final int version=generation;
+   final String input=query.getText().toString().trim();
+   final List<MovieSuggestions.Option> local=local(input);
+   final boolean online=MovieSuggestions.online(input);
+   render(input,local,Collections.emptyList(),online);
+   if(!online||!current(version))return;
+   pending=()->{
+    pending=null;if(!current(version))return;
+    job=suggestionPool.submit(()->{
+     List<MovieSuggestions.Option> found=Collections.emptyList();
+     try{found=new Importer(MainActivity.this).suggest(input,partial->runOnUiThread(()->{
+      if(current(version))render(input,local,partial,true);
+     }));}catch(Exception | LinkageError ignored){}
+     final List<MovieSuggestions.Option> result=found;
+     runOnUiThread(()->{if(current(version)){job=null;render(input,local,result,false);}});
+    });
+   };
+   clockHandler.postDelayed(pending,MovieSuggestions.DEBOUNCE_MS);
+  }
+  private final class SuggestionAdapter extends BaseAdapter{
+   private final List<MovieSuggestions.Option> options=new ArrayList<>();
+   void replace(List<MovieSuggestions.Option> next){options.clear();options.addAll(next);notifyDataSetChanged();}
+   public int getCount(){return options.size();}
+   public MovieSuggestions.Option getItem(int position){return options.get(position);}
+   public long getItemId(int position){return position;}
+   public View getView(int position,View convert,ViewGroup parent){
+    MovieSuggestions.Option option=getItem(position);
+    LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);row.setMinimumHeight(dp(55));pad(row,9,10,9,10);
+    TextView title=text(option.title,16,WHITE,true);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
+    row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+    TextView year=text(option.year,14,ACCENT,true);pad(year,12,0,6,0);row.addView(year,new LinearLayout.LayoutParams(-2,-2));
+    TextView arrow=text("›",23,MUTED,false);row.addView(arrow,new LinearLayout.LayoutParams(-2,-2));
+    row.setTag(option);row.setContentDescription(option.title+", "+option.year);
+    return row;
+   }
+  }
  }
  private View homeTab(String label,String glyph,boolean selected,boolean add,Runnable action){
   LinearLayout tab=vertical();tab.setGravity(Gravity.CENTER);tab.setMinimumHeight(dp(61));pad(tab,2,4,2,4);
@@ -1600,5 +1753,5 @@ public class MainActivity extends Activity {
    default:super.onBackPressed();
   }
  }
- @Override protected void onDestroy(){closePanelReader();if(genreMenu!=null)genreMenu.dismiss();foreground=false;importToken++;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);imageLoader.close();receiptSharePool.shutdown();pool.shutdownNow();artPool.shutdownNow();metadataPool.shutdownNow();posterQueue.clear();browserPoster=null;destroyPosterBrowser();clockHandler.removeCallbacksAndMessages(null);if(artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}super.onDestroy();}
+ @Override protected void onDestroy(){closeMovieSearch();suggestionPool.shutdownNow();closePanelReader();if(genreMenu!=null)genreMenu.dismiss();foreground=false;importToken++;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);imageLoader.close();receiptSharePool.shutdown();pool.shutdownNow();artPool.shutdownNow();metadataPool.shutdownNow();posterQueue.clear();browserPoster=null;destroyPosterBrowser();clockHandler.removeCallbacksAndMessages(null);if(artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}super.onDestroy();}
 }

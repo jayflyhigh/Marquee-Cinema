@@ -1,0 +1,160 @@
+package com.jayflyhigh.marquee.home;
+
+import java.util.*;
+
+/** Shared live-search ranking, deduplication and caching. Unlike automatic
+ * import, ambiguous matches are useful here: the user chooses the identity. */
+final class MovieSuggestions {
+ static final int LIMIT=12;
+ static final long DEBOUNCE_MS=260;
+ private MovieSuggestions(){}
+
+ static final class Option {
+  final String title,year,imdb,tmdb,link,poster;
+  final MovieDetails details;
+  final int priority;
+  Option(String title,String year,String imdb,String tmdb,String link,String poster,MovieDetails details,int priority){
+   this.title=title;this.year=year;this.imdb=imdb;this.tmdb=tmdb;this.link=link;this.poster=poster;
+   this.details=details;this.priority=priority;
+  }
+  static Option imdb(ShareImport.Film film){
+   String link="https://www.imdb.com/title/"+film.id+"/";
+   return new Option(film.title,film.year,link,"",link,"",new MovieDetails("","","","",film.year),4);
+  }
+  boolean valid(){return !title.trim().isEmpty()&&title.length()<=180&&year.matches("(?:18|19|20)\\d{2}");}
+  boolean same(Option other){
+   return CatalogMetadata.sameFilm(title,year,imdb,tmdb,other.title,other.year,other.imdb,other.tmdb);
+  }
+  Option merge(Option other){
+   Option primary=priority>=other.priority?this:other,secondary=primary==this?other:this;
+   String imdb=first(primary.imdb,secondary.imdb),tmdb=first(primary.tmdb,secondary.tmdb);
+   String link=first(imdb,first(tmdb,first(primary.link,secondary.link)));
+   return new Option(primary.title,primary.year,imdb,tmdb,link,first(primary.poster,secondary.poster),primary.details.fillVerified(secondary.details),primary.priority);
+  }
+  private static String first(String a,String b){return a.isEmpty()?b:a;}
+ }
+
+ static String hint(String input){
+  String value=input==null?"":input.trim();
+  if(value.isEmpty()||value.length()>120||!ShareImport.url(value).isEmpty())return "";
+  String url=ShareImport.typedSearch(value);
+  return ShareImport.fallback(url,url);
+ }
+ static String key(String input){
+  return input==null?"":input.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+"," ").replaceFirst("^(?:the|a|an) ","");
+ }
+ static boolean online(String input){return key(input).length()>=2&&!hint(input).isEmpty();}
+ private static final class Query {
+  final String hint,explicit,prefix,full;
+  Query(String input){
+   hint=MovieSuggestions.hint(input);
+   String typed=hint.isEmpty()?"":ShareImport.typedSearch(input.trim());
+   explicit=hint.isEmpty()?"":ShareImport.year(typed,typed);
+   prefix=hint.isEmpty()?"":PosterSearch.metadataTitleKey(ShareImport.catalogQuery(hint));
+   full=PosterSearch.metadataTitleKey(hint);
+  }
+  int score(Option option){
+   if(!option.valid()||hint.isEmpty())return 0;
+   if(!explicit.isEmpty()&&!explicit.equals(option.year))return 0;
+   if(!ShareImport.compatibleRelease(hint,option.title,option.year))return 0;
+   String title=PosterSearch.metadataTitleKey(option.title);
+   if(prefix.isEmpty()||title.isEmpty())return 0;
+   // Exact matches and release qualifiers take precedence over prefixes.
+   if(title.equals(prefix)||title.equals(full)){
+    int quality=ShareImport.matchQuality(hint,option.title,option.year);
+    if(quality>=100)return quality+100;
+   }
+   // Prefix and word-prefix matches include sequels as suggestions, without
+   // relaxing the stricter identity checks during automatic import.
+   if(title.startsWith(prefix))return 155;
+   if((" "+title).contains(" "+prefix))return 145;
+   int quality=ShareImport.matchQuality(hint,option.title,option.year);
+   if(quality>=100)return quality+100;
+   if(quality>=70)return quality;
+   // A typo in a franchise name still surfaces its sequel titles.
+   if(prefix.length()>=4&&!prefix.contains(" ")&&!prefix.matches(".*\\d.*")){
+    for(String word:title.split(" "))
+     if(ShareImport.matchQuality(prefix,word,option.year)>=70)return 60;
+   }
+   return 0;
+  }
+ }
+ static int score(String input,Option option){return new Query(input).score(option);}
+ private static final class Scored {
+  final Option option;final int score;
+  Scored(Option option,int score){this.option=option;this.score=score;}
+ }
+ static List<Option> rank(String input,Collection<Option> candidates,int limit){
+  Query query=new Query(input);
+  if(query.hint.isEmpty()||limit<=0)return Collections.emptyList();
+  List<Scored> result=new ArrayList<>();
+  for(Option option:candidates){
+   if(option==null)continue;
+   int score=query.score(option);if(score<=0)continue;
+   boolean merged=false;
+   for(int i=0;i<result.size();i++){
+    Scored previous=result.get(i);
+    if(previous.option.same(option)){
+     Option record=previous.option.merge(option);
+     result.set(i,new Scored(record,Math.max(previous.score,score)));merged=true;break;
+    }
+   }
+   if(!merged)result.add(new Scored(option,score));
+  }
+  // If the catalog has literal prefix/title matches, hide weak typo-only
+  // alternatives. This keeps e.g. "matrix re" focused on its sequels.
+  boolean direct=false;for(Scored item:result)if(item.score>=145){direct=true;break;}
+  if(direct)result.removeIf(item->item.score<145);
+  // TimSort is stable: within equal scores and provider priority retain
+  // catalog relevance order, so the best-known version stays near the top.
+  result.sort((a,b)->{
+   int byScore=Integer.compare(b.score,a.score);
+   return byScore!=0?byScore:Integer.compare(b.option.priority,a.option.priority);
+  });
+  List<Option> options=new ArrayList<>();
+  for(int i=0;i<Math.min(limit,result.size());i++)options.add(result.get(i).option);
+  return options;
+ }
+
+ static List<String> terms(String input){
+  String hint=hint(input);
+  if(hint.isEmpty())return Collections.emptyList();
+  List<String> terms=ShareImport.catalogQueries(hint);
+  if(terms.isEmpty())return terms;
+  LinkedHashSet<String> ordered=new LinkedHashSet<>();
+  String primary=terms.get(0);ordered.add(primary);
+  // For a misspelling, a short prefix can recover real catalog records.
+  String first=primary.split(" ")[0];
+  if(first.length()>=5)ordered.add(first.substring(0,4));
+  ordered.addAll(terms);
+  if(first.length()>=4)ordered.add(first.substring(0,2));
+  return new ArrayList<>(ordered);
+ }
+
+ /** Store only recent catalog candidates; exact queries can return without
+  * another request, and prefixes can filter prior verified records instantly. */
+ static final class Cache{
+  private static final long TTL=5*60*1000L;
+  private final LinkedHashMap<String,Cached> entries=new LinkedHashMap<String,Cached>(32,.75f,true){
+   @Override protected boolean removeEldestEntry(Map.Entry<String,Cached> entry){return size()>32;}
+  };
+  private static final class Cached {
+   final List<Option> options;
+   final long expiry=System.currentTimeMillis()+TTL;
+   Cached(Collection<Option> options){this.options=new ArrayList<>(options);}
+  }
+  private void prune(){entries.values().removeIf(c->c.expiry<System.currentTimeMillis());}
+  synchronized List<Option> exact(String input){
+   prune();Cached c=entries.get(key(input));
+   return c==null?null:new ArrayList<>(c.options);
+  }
+  synchronized List<Option> recent(String input){
+   prune();List<Option> pool=new ArrayList<>();
+   for(Cached c:entries.values())pool.addAll(c.options);
+   return rank(input,pool,LIMIT);
+  }
+  synchronized void put(String input,Collection<Option> options){
+   if(!options.isEmpty())entries.put(key(input),new Cached(options));
+  }
+ }
+}

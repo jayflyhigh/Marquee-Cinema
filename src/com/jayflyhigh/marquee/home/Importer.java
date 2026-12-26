@@ -141,6 +141,91 @@ public class Importer {
   }
   return choices;
  }
+ private static final MovieSuggestions.Cache SUGGESTIONS=new MovieSuggestions.Cache();
+ static List<MovieSuggestions.Option> cachedSuggestions(String query){return SUGGESTIONS.recent(query);}
+ /** Fast independent catalog lookups. Do not retrieve detail pages, images,
+  * or WebViews until the user actually picks a movie. */
+ List<MovieSuggestions.Option> suggest(String query,Consumer<List<MovieSuggestions.Option>> progress){
+  if(!MovieSuggestions.online(query)||Thread.currentThread().isInterrupted())return Collections.emptyList();
+  List<MovieSuggestions.Option> cached=SUGGESTIONS.exact(query);
+  if(cached!=null){progress.accept(cached);return cached;}
+  List<String> terms=MovieSuggestions.terms(query);
+  if(terms.isEmpty())return Collections.emptyList();
+  List<ParallelLookup.Source<List<MovieSuggestions.Option>>> sources=new ArrayList<>();
+  final java.util.concurrent.atomic.AtomicBoolean enough=new java.util.concurrent.atomic.AtomicBoolean();
+  sources.add(publish->{
+   int attempts=0;
+   for(String term:terms){
+    if(Thread.currentThread().isInterrupted()||attempts++>=4)break;
+    try{
+     List<MovieSuggestions.Option> options=new ArrayList<>();
+     for(ShareImport.Film film:filmCandidates(term))options.add(MovieSuggestions.Option.imdb(film));
+     options=MovieSuggestions.rank(query,options,MovieSuggestions.LIMIT);
+     if(!options.isEmpty()){publish.accept(options);break;}
+    }catch(IOException ex){
+     String message=ex.getMessage();if(message!=null&&(message.contains("HTTP 429")||message.contains("HTTP 403")))break;
+    }
+   }
+  });
+  sources.add(publish->{
+   // Give the lightweight IMDb endpoint a small head start; avoid slower
+   // requests altogether when it supplies plenty of useful choices.
+   Thread.sleep(250);if(enough.get())return;
+   int attempts=0;
+   for(String term:terms){
+    if(Thread.currentThread().isInterrupted()||enough.get()||attempts++>=2)break;
+    try{
+     List<MovieSuggestions.Option> options=new ArrayList<>();
+     for(CatalogMetadata.Entry record:appleLookup(term)){
+      String year=PosterSearch.releaseYear("",record.date);
+      if(!"feature-movie".equals(record.kind)||!record.id.matches("[0-9]+")||year.isEmpty())continue;
+      options.add(new MovieSuggestions.Option(record.title,year,"","","https://itunes.apple.com/us/movie/id"+record.id,"",record.details(),2));
+     }
+     options=MovieSuggestions.rank(query,options,MovieSuggestions.LIMIT);
+     if(!options.isEmpty()){publish.accept(options);break;}
+    }catch(IOException ex){
+     String message=ex.getMessage();if(message!=null&&(message.contains("HTTP 429")||message.contains("HTTP 403")))break;
+    }
+   }
+  });
+  sources.add(publish->{
+   Thread.sleep(450);if(enough.get())return;
+   int attempts=0;
+   for(String term:terms){
+    if(Thread.currentThread().isInterrupted()||enough.get()||attempts++>=2)break;
+    try{
+     List<MovieSuggestions.Option> options=new ArrayList<>();
+     for(TmdbPosters.Match record:TmdbPosters.searchCandidates(publicImageResults(TmdbPosters.searchUrl(term)))){
+      if(record.year.isEmpty()||!ScreeningIdentity.mediaId(record.url).startsWith("tmdb:"))continue;
+      String poster=record.posters.isEmpty()?"":record.posters.get(0).url;
+      options.add(new MovieSuggestions.Option(record.title,record.year,"",record.url,record.url,poster,new MovieDetails(record.overview,"","","",record.year),3));
+     }
+     options=MovieSuggestions.rank(query,options,MovieSuggestions.LIMIT);
+     if(!options.isEmpty()){publish.accept(options);break;}
+    }catch(IOException ex){
+     String message=ex.getMessage();if(message!=null&&(message.contains("HTTP 429")||message.contains("HTTP 403")))break;
+    }
+   }
+  });
+  List<MovieSuggestions.Option> results=new ArrayList<>();
+  ParallelLookup.collect(sources,4800,850,options->{
+   results.addAll(options);
+   List<MovieSuggestions.Option> ranked=MovieSuggestions.rank(query,results,MovieSuggestions.LIMIT);
+   SUGGESTIONS.put(query,ranked);progress.accept(ranked);
+   if(ranked.size()>=8)enough.set(true);
+   return enough.get();
+  });
+  return MovieSuggestions.rank(query,results,MovieSuggestions.LIMIT);
+ }
+ static Movie suggestionDraft(MovieSuggestions.Option option){
+  Movie m=new Movie();m.id=UUID.randomUUID().toString();m.title=option.title;m.release=option.year;
+  m.imdbUrl=option.imdb;m.tmdbUrl=option.tmdb;
+  m.link=goodUrl(option.link)?option.link:ShareImport.typedSearch(option.title+" ("+option.year+")");
+  m.panelPoster=option.poster;
+  fillDetails(m,option.details);
+  reuseFacts(m);
+  return m;
+ }
  private ShareImport.Film findFilm(String hint,String release)throws Exception{
   return ShareImport.searchCandidates(hint,release,5,this::filmCandidates);
  }

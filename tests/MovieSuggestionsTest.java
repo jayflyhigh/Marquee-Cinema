@@ -1,0 +1,51 @@
+package com.jayflyhigh.marquee.home;
+
+import java.util.*;
+
+public final class MovieSuggestionsTest {
+ static void check(boolean condition,String label){if(!condition)throw new AssertionError(label);}
+ static MovieSuggestions.Option movie(String title,String year,String id){
+  return MovieSuggestions.Option.imdb(new ShareImport.Film(title,year,id));
+ }
+ static List<String> titles(List<MovieSuggestions.Option> options){
+  List<String> values=new ArrayList<>();for(MovieSuggestions.Option option:options)values.add(option.title+" "+option.year);return values;
+ }
+ public static void main(String[] args){
+  MovieSuggestions.Option matrix=movie("The Matrix","1999","tt0133093");
+  MovieSuggestions.Option reloaded=movie("The Matrix Reloaded","2003","tt0234215");
+  MovieSuggestions.Option revolutions=movie("The Matrix Revolutions","2003","tt0242653");
+  MovieSuggestions.Option oldMatrix=movie("Matrix","1993","tt0106062");
+  MovieSuggestions.Option grinch=movie("The Grinch","2018","tt2709692");
+  MovieSuggestions.Option grinch2000=movie("How the Grinch Stole Christmas","2000","tt0170016");
+  MovieSuggestions.Option wonder=movie("Wonder Woman 1984","2020","tt7126948");
+  MovieSuggestions.Option wonder2017=movie("Wonder Woman","2017","tt0451279");
+  MovieSuggestions.Option dune1984=movie("Dune","1984","tt0087182"),dune2021=movie("Dune","2021","tt1160419");
+  MovieSuggestions.Option tmdb=new MovieSuggestions.Option("Matrix","1999","","https://www.themoviedb.org/movie/603-the-matrix","","",new MovieDetails("A fictional fixture describing a hacker's discovery of virtual reality.","Science Fiction","R","136","Mar 31, 1999"),3);
+  List<MovieSuggestions.Option> pool=Arrays.asList(matrix,reloaded,revolutions,oldMatrix,grinch,grinch2000,wonder,wonder2017,dune2021,dune1984,tmdb);
+  List<MovieSuggestions.Option> found=MovieSuggestions.rank("matrix",pool,12);
+  check(found.size()==4&&found.get(0).title.equals("The Matrix"),"rank exact title first, keep franchises and other years");
+  check(found.get(0).year.equals("1999")&&found.get(0).imdb.equals(matrix.imdb)&&found.get(0).tmdb.equals(tmdb.tmdb),"deduplicate records, retain selected stable IDs");
+  check(!found.get(0).details.needsMore(),"merge verified facts from equivalent catalog records");
+  check(titles(found).equals(titles(MovieSuggestions.rank("The MATRIX",pool,12))),"same article/case suggestions");
+  check(MovieSuggestions.rank("matrix re",pool,12).size()==2,"live prefix finds sequels");
+  check(MovieSuggestions.rank("matrix 1999",pool,12).size()==1,"year qualifier limits results");
+  check(MovieSuggestions.rank("matrix 1993",pool,12).get(0).imdb.equals(oldMatrix.imdb),"alternate version keeps its own ID");
+  check(MovieSuggestions.rank("matrx",pool,12).get(0).title.equals("The Matrix"),"fuzzy spelling finds correct movie");
+  check(MovieSuggestions.rank("grinch",pool,12).size()==2,"omitted article and related titles selectable");
+  check(MovieSuggestions.rank("grinch 2018",pool,12).size()==1,"wrong year excluded");
+  check(MovieSuggestions.rank("wonder woman 1984",pool,12).get(0).title.equals(wonder.title),"numeric title remains correct");
+  check(MovieSuggestions.rank("dun",pool,12).size()==2,"both remakes are visible by year");
+  check(MovieSuggestions.rank("dune",pool,1).size()==1,"bounded result list");
+  check(MovieSuggestions.rank("dune 3",pool,12).isEmpty(),"don't recommend incorrect numbered sequel");
+  check(MovieSuggestions.rank("",pool,12).isEmpty(),"empty query no results");
+  check(MovieSuggestions.rank("https://example.com/movie",pool,12).isEmpty(),"pasted links bypass suggestions");
+  check(!MovieSuggestions.online("m")&&MovieSuggestions.online("ma"),"network requests start at two characters");
+  check(MovieSuggestions.terms("the matrix").equals(MovieSuggestions.terms("matrix")),"canonical provider queries");
+  check(MovieSuggestions.terms("matrx").contains("matr"),"typo prefix retrieval fallback");
+  MovieSuggestions.Cache cache=new MovieSuggestions.Cache();cache.put("matrix",found);
+  check(cache.exact("The Matrix")!=null&&cache.exact("The Matrix").size()==4,"instant article-neutral exact cache");
+  check(cache.recent("matrix re").size()==2,"prior results instantly filter as typing continues");
+  check(cache.recent("grinch").isEmpty(),"no unrelated cached results");
+  System.out.println("21 live suggestion ranking, year, record, prefix, cache and fallback checks passed.");
+ }
+}

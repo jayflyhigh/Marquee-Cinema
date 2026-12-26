@@ -24,6 +24,7 @@ public final class V32Instrumentation extends Instrumentation {
    Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(context.getPackageName(),"com.jayflyhigh.marquee.home.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
    activity=startActivitySync(intent);idle();
    check(stage().equals("home"),"launch Movies");
+   liveMovieSuggestions();
    printerVolumeSetting();
    posterGestures();
    posterLibrary();
@@ -326,6 +327,27 @@ public final class V32Instrumentation extends Instrumentation {
   context.getSharedPreferences("marquee_reminders",0).edit().clear().commit();
  }
  /** Exercise the real View with pointer IDs, including lifting the first finger. */
+ private void liveMovieSuggestions()throws Exception{
+  main(()->{try{invoke(activity,"addMovieDialog",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});
+  idle();
+  Object search=field(activity,"movieSearch");check(search!=null,"live movie search opens");
+  EditText query=(EditText)field(search,"query");ListView list=(ListView)field(search,"list");
+  main(()->query.setText("Fixture 7"));idle();
+  main(()->{
+   check(list.getAdapter().getCount()>0,"saved movie matches appear immediately");
+   View row=list.getChildAt(0);check(row!=null,"suggestion list is visible");
+   check(find(row,"Fixture 7",false)!=null&&find(row,"2025",false)!=null,"result shows canonical title and release year");
+   int[] results=new int[2],field=new int[2];list.getLocationOnScreen(results);query.getLocationOnScreen(field);
+   check(list.getHeight()>0&&results[1]+list.getHeight()<=field[1],"scrolling suggestions stay above pinned search field");
+   list.performItemClick(row,0,list.getAdapter().getItemId(0));
+  });
+  idle();check(stage().equals("showtimes"),"tapping a suggestion opens showtimes directly");
+  Object movie=field(activity,"draft");
+  check("Fixture 7".equals(field(movie,"title"))&&((String)field(movie,"release")).contains("2025"),"selected suggestion retains exact title and year");
+  check(field(activity,"movieSearch")==null,"search closes and cancels pending results");
+  main(()->{try{invoke(activity,"home",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
+  check(stage().equals("home"),"home restored after suggestion test");
+ }
  private void printerVolumeSetting()throws Exception{
   SharedPreferences prefs=context.getSharedPreferences("marquee",0);
   main(()->{try{invoke(activity,"printingMenu",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
