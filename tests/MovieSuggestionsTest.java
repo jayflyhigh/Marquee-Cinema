@@ -47,6 +47,9 @@ public final class MovieSuggestionsTest {
   check(cache.recent("matrix re").stream().filter(o->o.title.equals(reloaded.title)||o.title.equals(revolutions.title)).count()==2,"prior results instantly filter as typing continues");
   check(cache.recent("grinch").isEmpty(),"no unrelated cached results");
   check(MovieSuggestions.score("lion king 1/2",movie("The Lion King 1½","2004","tt0318403"))>0,"fractional sequel title");
-  System.out.println("22 live suggestion ranking, year, record, prefix, cache and fallback checks passed.");
+  MovieSuggestions.Option half=movie("The Lion King 1½","2004","tt0318403");
+  check(MovieSuggestions.rank("lion king",Arrays.asList(movie("The Lion King","1994","tt0110357"),half),MovieSuggestions.LIMIT).contains(half),"broad franchise search includes fractional sequel");
+  check(MovieSuggestions.terms("lion king").contains("lion king 1½"),"broad franchise queries probe fractional sequels");
+  System.out.println("24 live suggestion ranking, year, record, prefix, cache and fallback checks passed.");
  }
 }
