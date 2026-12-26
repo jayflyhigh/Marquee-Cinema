@@ -66,7 +66,10 @@ final class MovieSuggestions {
    if(!option.valid()||hint.isEmpty())return 0;
    if(!explicit.isEmpty()&&!explicit.equals(option.year))return 0;
    String title=searchKey(option.title);
-   if(title.equals(prefix)||title.equals(full))return 250;
+   if(title.equals(prefix)||title.equals(full)){
+    if(fractionKey(option.title).contains("oneandhalf"))return 250;
+   }
+   if(!ShareImport.compatibleRelease(hint,option.title,option.year))return 0;
    if(prefix.isEmpty()||title.isEmpty())return 0;
    // Exact matches and release qualifiers take precedence over prefixes.
    if(title.equals(prefix)||title.equals(full)){
@@ -110,8 +113,7 @@ final class MovieSuggestions {
    }
    if(!merged)result.add(new Scored(option,score));
   }
-  // If the catalog has literal prefix/title matches, hide weak typo-only
-  // alternatives. This keeps e.g. "matrix re" focused on its sequels.
+  // Keep literal matches first, with weaker related matches below.
   // TimSort is stable: within equal scores and provider priority retain
   // catalog relevance order, so the best-known version stays near the top.
   result.sort((a,b)->{
