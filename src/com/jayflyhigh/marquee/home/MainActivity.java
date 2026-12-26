@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
  private Dialog genreMenu;private GenreAdapter genreAdapter;
  private MovieSearchSheet movieSearch;
  private final ExecutorService suggestionPool=Executors.newFixedThreadPool(2);
+ private final SuggestionPosterLoader suggestionPosters=new SuggestionPosterLoader();
  private final ExecutorService pool=Executors.newFixedThreadPool(3);
  private final ExecutorService artPool=Executors.newFixedThreadPool(3);
  
@@ -68,7 +69,7 @@ public class MainActivity extends Activity {
   boolean exact=MovieReminders.exactAllowed(this);boolean unchanged=exact==lastExactPermission;lastExactPermission=exact;pool.submit(()->MovieReminders.rebuild(getApplicationContext(),unchanged));
   clockHandler.postDelayed(()->{if("home".equals(stage)&&pendingReminderId.isEmpty())maybePromptReminderAccess();},350);
  }
- @Override protected void onPause(){foreground=false;if(movieSearch!=null)movieSearch.cancelPending();if(printer!=null)printer.finish();rememberHome();persistDraft();clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);super.onPause();}
+ @Override protected void onPause(){foreground=false;if(movieSearch!=null){movieSearch.cancelPending();suggestionPosters.retain(Collections.emptyList());}if(printer!=null)printer.finish();rememberHome();persistDraft();clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);super.onPause();}
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);if(printer!=null)printer.finish();setIntent(i);handleIntent(i);}
  @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingReminderId",pendingReminderId);b.putString("metadataFollowId",metadataFollowId);if("receipt".equals(stage)&&!receiptId.isEmpty()){b.putString("receiptId",receiptId);b.putInt("receiptScroll",receiptView==null?receiptScroll:receiptView.getScrollY());}if(draft!=null&&!"home".equals(stage)&&day!=null){b.putString("draft",draft.json().toString());b.putString("returnReceiptId",returnReceiptId);b.putString("day",day.toString());b.putString("location",location);b.putInt("minute",selectedMinute);b.putBoolean("showPm",showPm);b.putIntArray("counts",counts);b.putString("stage",stage);b.putString("pendingImage",pendingImage);b.putInt("scroll",showView!=null?showView.getScrollY():showScroll);}}
  private void cancelAbandonedDraft(){
@@ -339,7 +340,7 @@ public class MainActivity extends Activity {
     if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH||(event!=null&&event.getKeyCode()==KeyEvent.KEYCODE_ENTER&&event.getAction()==KeyEvent.ACTION_UP)){submit();return true;}
     return false;
    });
-   dialog.setOnDismissListener(d->{cancelPending();if(movieSearch==this)movieSearch=null;});
+   dialog.setOnDismissListener(d->{cancelPending();if(movieSearch==this){movieSearch=null;suggestionPosters.retain(Collections.emptyList());}});
   }
   void open(){
    dialog.show();Window w=dialog.getWindow();if(w!=null)w.setLayout(-1,-1);
@@ -351,7 +352,7 @@ public class MainActivity extends Activity {
    refresh();
   }
   void dismiss(){
-   if(movieSearch==this)movieSearch=null;
+   if(movieSearch==this){movieSearch=null;suggestionPosters.retain(Collections.emptyList());}
    cancelPending();if(dialog.isShowing()){
     ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(),0);
     dialog.dismiss();
@@ -374,7 +375,7 @@ public class MainActivity extends Activity {
    for(Movie saved:movies){
     String year=PosterSearch.releaseYear(saved.title,saved.release);
     if(year.isEmpty())continue;
-    candidates.add(new MovieSuggestions.Option(saved.title,year,saved.imdbUrl,saved.tmdbUrl,saved.link,"",new MovieDetails("","","","",year),1));
+    candidates.add(new MovieSuggestions.Option(saved.title,year,saved.imdbUrl,saved.tmdbUrl,saved.link,"",saved.poster,new MovieDetails("","","","",year),1));
    }
    candidates.addAll(Importer.cachedSuggestions(input));
    return MovieSuggestions.rank(input,candidates,MovieSuggestions.LIMIT);
@@ -409,22 +410,46 @@ public class MainActivity extends Activity {
   }
   private final class SuggestionAdapter extends BaseAdapter{
    private final List<MovieSuggestions.Option> options=new ArrayList<>();
-   void replace(List<MovieSuggestions.Option> next){options.clear();options.addAll(next);notifyDataSetChanged();}
+   void replace(List<MovieSuggestions.Option> next){
+    suggestionPosters.retain(next);options.clear();options.addAll(next);notifyDataSetChanged();
+   }
    public int getCount(){return options.size();}
    public MovieSuggestions.Option getItem(int position){return options.get(position);}
    public long getItemId(int position){return position;}
    public View getView(int position,View convert,ViewGroup parent){
-    MovieSuggestions.Option option=getItem(position);
-    LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);row.setMinimumHeight(dp(55));pad(row,9,10,9,10);
-    TextView title=text(option.title,16,WHITE,true);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
-    row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-    TextView year=text(option.year,14,ACCENT,true);pad(year,12,0,6,0);row.addView(year,new LinearLayout.LayoutParams(-2,-2));
-    TextView arrow=text("›",23,MUTED,false);row.addView(arrow,new LinearLayout.LayoutParams(-2,-2));
-    row.setTag(option);row.setContentDescription(option.title+", "+option.year);
-    return row;
+    SuggestionRow row=convert instanceof SuggestionRow?(SuggestionRow)convert:new SuggestionRow();
+    row.bind(getItem(position));return row;
+   }
+  }
+  private final class SuggestionRow extends LinearLayout{
+   final ImageView image;final TextView title,year;
+   String boundSource="";
+   SuggestionRow(){
+    super(MainActivity.this);setOrientation(HORIZONTAL);setGravity(Gravity.CENTER_VERTICAL);setMinimumHeight(dp(82));pad(this,9,7,9,7);
+    FrameLayout poster=new FrameLayout(MainActivity.this);poster.setBackground(shape(PANEL2,6,0));poster.setClipToOutline(true);
+    poster.addView(menuIcon("tickets",MUTED),new FrameLayout.LayoutParams(dp(21),dp(21),Gravity.CENTER));
+    image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    poster.addView(image,new FrameLayout.LayoutParams(-1,-1));
+    addView(poster,new LinearLayout.LayoutParams(dp(46),dp(69)));
+    title=text("",16,WHITE,true);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);pad(title,13,0,0,0);
+    addView(title,new LinearLayout.LayoutParams(0,-2,1));
+    year=text("",14,ACCENT,true);pad(year,12,0,6,0);addView(year,new LinearLayout.LayoutParams(-2,-2));
+    addView(text("›",23,MUTED,false),new LinearLayout.LayoutParams(-2,-2));
+   }
+   void bind(MovieSuggestions.Option option){
+    title.setText(option.title);year.setText(option.year);setTag(option);setContentDescription(option.title+", "+option.year);
+    String local=hasImage(option.localPoster)?option.localPoster:"",source=local.isEmpty()?SuggestionPoster.thumbnail(option.poster):local;
+    // Rebind only changed images; pending same-URL requests are coalesced.
+    if(!source.equals(boundSource)||image.getDrawable()==null){
+     boundSource=source;
+     if(!local.isEmpty())imageLoader.load(image,local,dp(46),dp(69));
+     else suggestionPosters.load(image,option.poster);
+    }
    }
   }
  }
+
  private View homeTab(String label,String glyph,boolean selected,boolean add,Runnable action){
   LinearLayout tab=vertical();tab.setGravity(Gravity.CENTER);tab.setMinimumHeight(dp(61));pad(tab,2,4,2,4);
   int color=selected||add?ACCENT:MUTED;
@@ -1753,5 +1778,5 @@ public class MainActivity extends Activity {
    default:super.onBackPressed();
   }
  }
- @Override protected void onDestroy(){closeMovieSearch();suggestionPool.shutdownNow();closePanelReader();if(genreMenu!=null)genreMenu.dismiss();foreground=false;importToken++;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);imageLoader.close();receiptSharePool.shutdown();pool.shutdownNow();artPool.shutdownNow();metadataPool.shutdownNow();posterQueue.clear();browserPoster=null;destroyPosterBrowser();clockHandler.removeCallbacksAndMessages(null);if(artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}super.onDestroy();}
+ @Override protected void onDestroy(){closeMovieSearch();suggestionPool.shutdownNow();suggestionPosters.close();closePanelReader();if(genreMenu!=null)genreMenu.dismiss();foreground=false;importToken++;clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);imageLoader.close();receiptSharePool.shutdown();pool.shutdownNow();artPool.shutdownNow();metadataPool.shutdownNow();posterQueue.clear();browserPoster=null;destroyPosterBrowser();clockHandler.removeCallbacksAndMessages(null);if(artworkView!=null){artworkView.stopLoading();if(artworkView.getParent() instanceof ViewGroup)((ViewGroup)artworkView.getParent()).removeView(artworkView);artworkView.destroy();artworkView=null;}super.onDestroy();}
 }

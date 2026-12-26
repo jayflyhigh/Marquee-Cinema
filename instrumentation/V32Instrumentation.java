@@ -105,10 +105,19 @@ public final class V32Instrumentation extends Instrumentation {
    java.lang.reflect.Method apple=importerType.getDeclaredMethod("appleEntries",String.class);apple.setAccessible(true);
    JSONObject appleFilm=new JSONObject().put("kind","feature-movie").put("trackId",101).put("trackName","Dr. Seuss' The Grinch")
       .put("releaseDate","2018-11-09T08:00:00Z").put("primaryGenreName","Animation").put("contentAdvisoryRating","PG")
-      .put("trackTimeMillis",5160000).put("longDescription","A fictional test synopsis for the catalog fixture.");
+      .put("trackTimeMillis",5160000).put("artworkUrl100","https://is1-ssl.mzstatic.com/image/thumb/fixture/100x100bb.jpg").put("longDescription","A fictional test synopsis for the catalog fixture.");
    JSONArray appleResults=new JSONArray().put(new JSONObject().put("kind","album")).put(appleFilm);
    java.util.List<?> records=(java.util.List<?>)apple.invoke(null,new JSONObject().put("results",appleResults).toString());
    check(records.size()==1,"movie-only JSON parser");
+   check(((String)field(records.get(0),"poster")).endsWith("/600x900bb.jpg"),"Apple movie record supplies portrait artwork");
+   java.lang.reflect.Method imdb=importerType.getDeclaredMethod("imdbEntries",String.class);imdb.setAccessible(true);
+   String imageUrl="https://m.media-amazon.com/images/M/MV5Bfixture@._V1_.jpg";
+   JSONObject imdbFilm=new JSONObject().put("id","tt0133093").put("l","The Matrix").put("y",1999).put("qid","movie")
+     .put("i",new JSONObject().put("imageUrl",imageUrl).put("width",1000).put("height",1500));
+   JSONObject imdbWide=new JSONObject().put("id","tt0234215").put("l","The Matrix Reloaded").put("y",2003).put("qid","movie")
+     .put("i",new JSONObject().put("imageUrl",imageUrl).put("width",1500).put("height",1000));
+   List<?> imdbFilms=(List<?>)imdb.invoke(null,new JSONObject().put("d",new JSONArray().put(imdbFilm).put(imdbWide)).toString());
+   check(imdbFilms.size()==2&&imageUrl.equals(field(imdbFilms.get(0),"poster"))&&"".equals(field(imdbFilms.get(1),"poster")),"IMDb parser keeps only title-record portrait artwork");
    Class<?> catalog=catalogLoader.loadClass("com.jayflyhigh.marquee.home.CatalogMetadata");
    Object record=catalog.getMethod("choose",java.util.List.class,String.class,String.class).invoke(null,records,"The Grinch","2018");
    check(record!=null,"2018 identity matches catalog prefix");
@@ -333,6 +342,15 @@ public final class V32Instrumentation extends Instrumentation {
   Object search=field(activity,"movieSearch");check(search!=null,"live movie search opens");
   EditText query=(EditText)field(search,"query");ListView list=(ListView)field(search,"list");
   main(()->query.setText("Fixture 7"));idle();
+  // Wait for the actual asynchronous local thumbnail decoder.
+  ImageView preview=null;
+  for(int i=0;i<15;i++){
+   View child=list.getChildAt(0);
+   if(child!=null){preview=(ImageView)field(child,"image");if(preview.getDrawable()!=null)break;}
+   Thread.sleep(150);waitForIdleSync();
+  }
+  check(preview!=null&&preview.getDrawable()!=null,"saved movie poster displays in live suggestions");
+  check(preview.getScaleType()==ImageView.ScaleType.FIT_CENTER&&Math.abs(preview.getWidth()*1.5f-preview.getHeight())<=1.5f,"suggestion poster has uncropped 2:3 frame");
   main(()->{
    check(list.getAdapter().getCount()>0,"saved movie matches appear immediately");
    View row=list.getChildAt(0);check(row!=null,"suggestion list is visible");

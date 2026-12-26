@@ -26,9 +26,12 @@ public final class CatalogMetadata {
   return !a.isEmpty()&&a.equals(b)||!c.isEmpty()&&c.equals(d)||!y.isEmpty()&&y.equals(oy)&&sameTitle(title,otherTitle);
  }
  public static final class Entry{
-  public final String id,title,kind,date,description,genre,rating;public final long runtimeMillis;
+  public final String id,title,kind,date,description,genre,rating,poster;public final long runtimeMillis;
   public Entry(String id,String title,String kind,String date,String description,String genre,String rating,long runtimeMillis){
-   this.id=id;this.title=title;this.kind=kind;this.date=date;this.description=description;this.genre=genre;this.rating=rating;this.runtimeMillis=runtimeMillis;
+   this(id,title,kind,date,description,genre,rating,runtimeMillis,"");
+  }
+  public Entry(String id,String title,String kind,String date,String description,String genre,String rating,long runtimeMillis,String poster){
+   this.id=id;this.title=title;this.kind=kind;this.date=date;this.description=description;this.genre=genre;this.rating=rating;this.runtimeMillis=runtimeMillis;this.poster=poster;
   }
   public MovieDetails details(){
    long minutes=Math.round(runtimeMillis/60000.0);

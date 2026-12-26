@@ -127,7 +127,10 @@ public class Importer {
   if(query.isEmpty()||query.length()>120||Thread.currentThread().isInterrupted())return Collections.emptyList();
   String url="https://v3.sg.media-imdb.com/suggestion/x/"+URLEncoder.encode(query,"UTF-8").replace("+","%20")+".json";
   byte[] data=NetworkSafety.download(url,UA,"application/json",350000,2300);
-  JSONArray entries=new JSONObject(new String(data,"UTF-8")).optJSONArray("d");
+  return imdbEntries(new String(data,"UTF-8"));
+ }
+ static List<ShareImport.Film> imdbEntries(String json)throws Exception{
+  JSONArray entries=new JSONObject(json).optJSONArray("d");
   if(entries==null)return Collections.emptyList();
   List<ShareImport.Film> choices=new ArrayList<>();
   Set<String> ids=new HashSet<>();
@@ -137,14 +140,17 @@ public class Importer {
    String type=entry.optString("qid",entry.optString("q"));
    if(!id.matches("tt\\d+")||!year.matches("(?:18|19|20)\\d{2}")||title.isEmpty()||title.length()>180)continue;
    if(!type.matches("(?i)movie|feature|tvMovie|tv movie|tvSeries|tv series|tvMiniSeries|tv mini series|short"))continue;
-   if(ids.add(id))choices.add(new ShareImport.Film(title,year,id));
+   JSONObject image=entry.optJSONObject("i");
+   String poster=image==null?"":SuggestionPoster.imdb(image.optString("imageUrl"),image.optInt("width"),image.optInt("height"));
+   if(ids.add(id))choices.add(new ShareImport.Film(title,year,id,poster));
   }
   return choices;
  }
  private static final MovieSuggestions.Cache SUGGESTIONS=new MovieSuggestions.Cache();
  static List<MovieSuggestions.Option> cachedSuggestions(String query){return SUGGESTIONS.recent(query);}
  /** Fast independent catalog lookups. Do not retrieve detail pages, images,
-  * or WebViews until the user actually picks a movie. */
+  * or WebViews until the user actually picks a movie. Poster URLs are
+  * collected from the search records, and the list loads thumbnails separately. */
  List<MovieSuggestions.Option> suggest(String query,Consumer<List<MovieSuggestions.Option>> progress){
   if(!MovieSuggestions.online(query)||Thread.currentThread().isInterrupted())return Collections.emptyList();
   List<MovieSuggestions.Option> cached=SUGGESTIONS.exact(query);
@@ -179,7 +185,7 @@ public class Importer {
      for(CatalogMetadata.Entry record:appleLookup(term)){
       String year=PosterSearch.releaseYear("",record.date);
       if(!"feature-movie".equals(record.kind)||!record.id.matches("[0-9]+")||year.isEmpty())continue;
-      options.add(new MovieSuggestions.Option(record.title,year,"","","https://itunes.apple.com/us/movie/id"+record.id,"",record.details(),2));
+      options.add(new MovieSuggestions.Option(record.title,year,"","","https://itunes.apple.com/us/movie/id"+record.id,record.poster,record.details(),2));
      }
      options=MovieSuggestions.rank(query,options,MovieSuggestions.LIMIT);
      if(!options.isEmpty()){publish.accept(options);break;}
@@ -208,11 +214,11 @@ public class Importer {
    }
   });
   List<MovieSuggestions.Option> results=new ArrayList<>();
-  ParallelLookup.collect(sources,4800,850,options->{
+  ParallelLookup.collect(sources,4800,1200,options->{
    results.addAll(options);
    List<MovieSuggestions.Option> ranked=MovieSuggestions.rank(query,results,MovieSuggestions.LIMIT);
    SUGGESTIONS.put(query,ranked);progress.accept(ranked);
-   if(ranked.size()>=8)enough.set(true);
+   if(ranked.size()>=8&&ranked.stream().allMatch(o->!o.poster.isEmpty()))enough.set(true);
    return enough.get();
   });
   return MovieSuggestions.rank(query,results,MovieSuggestions.LIMIT);
@@ -634,7 +640,7 @@ public class Importer {
   * runtimes or release dates from the standard public-page lookup. */
  // The official movie-only iTunes Search API returns structured facts in
  // one small response without relying on a site's changing HTML or JS.
- // Do not request or use any preview media or store artwork.
+ // Only use the movie record's poster artwork; never fetch preview media.
  private static final Map<String,AppleResponse> APPLE_CACHE=new LinkedHashMap<String,AppleResponse>(24,.75f,true){
   @Override protected boolean removeEldestEntry(Map.Entry<String,AppleResponse> eldest){return size()>24;}
  };
@@ -652,7 +658,7 @@ public class Importer {
    if(description.isEmpty())description=Jsoup.parse(item.optString("shortDescription")).text();
    entries.add(new CatalogMetadata.Entry(item.optString("trackId"),item.optString("trackName"),item.optString("kind"),
       item.optString("releaseDate"),description,item.optString("primaryGenreName"),
-      item.optString("contentAdvisoryRating"),item.optLong("trackTimeMillis")));
+      item.optString("contentAdvisoryRating"),item.optLong("trackTimeMillis"),SuggestionPoster.apple(item.optString("artworkUrl100"))));
   }
   return entries;
  }

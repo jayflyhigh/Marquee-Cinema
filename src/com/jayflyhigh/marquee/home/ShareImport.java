@@ -59,8 +59,9 @@ public final class ShareImport {
   return term.isEmpty()?target:typedSearch(term);
  }
  public static final class Film{
-  public final String title,year,id;
-  public Film(String title,String year,String id){this.title=title;this.year=year;this.id=id;}
+  public final String title,year,id,poster;
+  public Film(String title,String year,String id){this(title,year,id,"");}
+  public Film(String title,String year,String id,String poster){this.title=title;this.year=year;this.id=id;this.poster=poster;}
  }
  // Treat a trailing year as a qualifier only if it isn't part of the actual title.
  public static boolean compatibleRelease(String hint,String title,String release){

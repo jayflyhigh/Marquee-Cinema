@@ -10,16 +10,19 @@ final class MovieSuggestions {
  private MovieSuggestions(){}
 
  static final class Option {
-  final String title,year,imdb,tmdb,link,poster;
+  final String title,year,imdb,tmdb,link,poster,localPoster;
   final MovieDetails details;
   final int priority;
   Option(String title,String year,String imdb,String tmdb,String link,String poster,MovieDetails details,int priority){
-   this.title=title;this.year=year;this.imdb=imdb;this.tmdb=tmdb;this.link=link;this.poster=poster;
+   this(title,year,imdb,tmdb,link,poster,"",details,priority);
+  }
+  Option(String title,String year,String imdb,String tmdb,String link,String poster,String localPoster,MovieDetails details,int priority){
+   this.title=title;this.year=year;this.imdb=imdb;this.tmdb=tmdb;this.link=link;this.poster=poster;this.localPoster=localPoster;
    this.details=details;this.priority=priority;
   }
   static Option imdb(ShareImport.Film film){
    String link="https://www.imdb.com/title/"+film.id+"/";
-   return new Option(film.title,film.year,link,"",link,"",new MovieDetails("","","","",film.year),4);
+   return new Option(film.title,film.year,link,"",link,film.poster,new MovieDetails("","","","",film.year),4);
   }
   boolean valid(){return !title.trim().isEmpty()&&title.length()<=180&&year.matches("(?:18|19|20)\\d{2}");}
   boolean same(Option other){
@@ -29,7 +32,7 @@ final class MovieSuggestions {
    Option primary=priority>=other.priority?this:other,secondary=primary==this?other:this;
    String imdb=first(primary.imdb,secondary.imdb),tmdb=first(primary.tmdb,secondary.tmdb);
    String link=first(imdb,first(tmdb,first(primary.link,secondary.link)));
-   return new Option(primary.title,primary.year,imdb,tmdb,link,first(primary.poster,secondary.poster),primary.details.fillVerified(secondary.details),primary.priority);
+   return new Option(primary.title,primary.year,imdb,tmdb,link,first(primary.poster,secondary.poster),first(primary.localPoster,secondary.localPoster),primary.details.fillVerified(secondary.details),primary.priority);
   }
   private static String first(String a,String b){return a.isEmpty()?b:a;}
  }
