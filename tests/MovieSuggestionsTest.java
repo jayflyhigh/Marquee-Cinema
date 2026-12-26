@@ -50,6 +50,12 @@ public final class MovieSuggestionsTest {
   MovieSuggestions.Option half=movie("The Lion King 1½","2004","tt0318403");
   check(MovieSuggestions.rank("lion king",Arrays.asList(movie("The Lion King","1994","tt0110357"),half),MovieSuggestions.LIMIT).contains(half),"broad franchise search includes fractional sequel");
   check(MovieSuggestions.terms("lion king").contains("lion king 1½"),"broad franchise queries probe fractional sequels");
-  System.out.println("24 live suggestion ranking, year, record, prefix, cache and fallback checks passed.");
+  MovieSuggestions.Option aliased=new MovieSuggestions.Option(half.title,half.year,half.imdb,"","https://www.rottentomatoes.com/m/lion_king_1_12","","",new MovieDetails("","","","77","2004"),2,Arrays.asList("The Lion King 3: Hakuna Matata"));
+  for(String q:Arrays.asList("lion king 1/2","lion king 1½","lion king 1.5","king lion 1/2","loin king 1/2","lion king 3 hakuna matata")){
+   List<MovieSuggestions.Option> ranked=MovieSuggestions.rank(q,Arrays.asList(half,aliased,movie("The Lion King","1994","tt0110357")),12);
+   check(!ranked.isEmpty()&&ranked.get(0).imdb.equals(half.imdb),"correct identity: "+q);
+   check(ranked.get(0).link.contains("rottentomatoes.com"),"independent verified metadata source survives merge");
+  }
+  System.out.println("Live suggestion ranking, year, record, prefix, cache, alternate-title and fallback checks passed.");
  }
 }

@@ -30,6 +30,9 @@ final class SuggestionPoster {
   // Use the poster asset's larger portrait rendition when a film is chosen.
   return size.find()?"https://"+host(u)+size.replaceFirst("/600x900bb.$1"):url;
  }
+ static String wikimedia(String url,int width,int height){
+  URI u=uri(url);return u!=null&&host(u).equals("upload.wikimedia.org")&&imagePath(u)&&portrait(width,height)?url:"";
+ }
  static String thumbnail(String url){
   URI u=uri(url);if(u==null||!imagePath(u))return "";
   String path=u.getRawPath(),prefix="https://"+host(u);
@@ -42,6 +45,7 @@ final class SuggestionPoster {
    Matcher m=Pattern.compile("(?i)^/t/p/(?:original|[wh][0-9]+(?:_and_[wh][0-9]+(?:_face)?)?)/([A-Za-z0-9_-]+\\.(?:jpg|jpeg|png|webp))$").matcher(path);
    return m.matches()?prefix+"/t/p/w185/"+m.group(1):"";
   }
+  if(host(u).equals("upload.wikimedia.org"))return url;
   if(appleHost(u)){
    Matcher m=APPLE_SIZE.matcher(path);
    return m.find()?prefix+m.replaceFirst("/200x300bb.$1"):url;

@@ -27,6 +27,9 @@ public final class SuggestionPosterTest {
   List<MovieSuggestions.Option> found=MovieSuggestions.rank("matrix",Arrays.asList(online,local,remake),12);
   check(found.size()==2&&found.get(0).poster.equals(imdb)&&found.get(0).localPoster.equals("/fixture/poster.jpg"),"same film keeps local and source poster");
   check(found.get(1).year.equals("1993")&&!found.get(1).poster.equals(imdb)&&found.get(1).localPoster.isEmpty(),"no artwork crosses films or years");
-  System.out.println("15 live-search poster URL, dimensions, source and year checks passed.");
+  String wiki="https://upload.wikimedia.org/wikipedia/en/1/12/Film_cover.jpg?utm_source=en.wikipedia.org";
+  check(wiki.equals(SuggestionPoster.wikimedia(wiki,250,375))&&wiki.equals(SuggestionPoster.thumbnail(wiki)),"portrait Wikipedia film image works in live results");
+  check(SuggestionPoster.wikimedia(wiki,375,250).isEmpty(),"reject landscape Wikimedia thumbnail");
+  System.out.println("Live-search poster URL, dimensions, source and year checks passed.");
  }
 }

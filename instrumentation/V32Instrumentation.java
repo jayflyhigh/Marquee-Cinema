@@ -118,6 +118,11 @@ public final class V32Instrumentation extends Instrumentation {
      .put("i",new JSONObject().put("imageUrl",imageUrl).put("width",1500).put("height",1000));
    List<?> imdbFilms=(List<?>)imdb.invoke(null,new JSONObject().put("d",new JSONArray().put(imdbFilm).put(imdbWide)).toString());
    check(imdbFilms.size()==2&&imageUrl.equals(field(imdbFilms.get(0),"poster"))&&"".equals(field(imdbFilms.get(1),"poster")),"IMDb parser keeps only title-record portrait artwork");
+   JSONObject videoFilm=new JSONObject().put("id","tt0318403").put("l","The Lion King 1½").put("y",2004).put("qid","video")
+     .put("i",new JSONObject().put("imageUrl",imageUrl).put("width",580).put("height",892));
+   JSONObject videoGame=new JSONObject().put("id","tt10713136").put("l","The Lion King 1½").put("y",2003).put("qid","videoGame");
+   List<?> directVideo=(List<?>)imdb.invoke(null,new JSONObject().put("d",new JSONArray().put(videoFilm).put(videoGame)).toString());
+   check(directVideo.size()==1&&"tt0318403".equals(field(directVideo.get(0),"id"))&&imageUrl.equals(field(directVideo.get(0),"poster")),"Direct-to-video films and their posters are included; games are excluded");
    Class<?> catalog=catalogLoader.loadClass("com.jayflyhigh.marquee.home.CatalogMetadata");
    Object record=catalog.getMethod("choose",java.util.List.class,String.class,String.class).invoke(null,records,"The Grinch","2018");
    check(record!=null,"2018 identity matches catalog prefix");

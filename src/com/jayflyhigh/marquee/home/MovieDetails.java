@@ -44,7 +44,7 @@ public final class MovieDetails {
   if(s.matches("(?:18|19|20)\\d{2}"))return s;
   Matcher numeric=Pattern.compile("\\b(\\d{1,2}/\\d{1,2}/(?:18|19|20)\\d{2})\\b").matcher(s);
   if(numeric.find())try{return LocalDate.parse(numeric.group(1),DateTimeFormatter.ofPattern("M/d/uuuu",Locale.US).withResolverStyle(ResolverStyle.STRICT)).format(DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US));}catch(Exception ignored){}
-  String formatted=MovieFormat.release(s);
+  String formatted=MovieFormat.release(s.replaceFirst("(?i),?\\s+(?:Original|Limited|Wide|Re-release|Streaming)$",""));
   try{return LocalDate.parse(formatted,DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US).withResolverStyle(ResolverStyle.STRICT)).format(DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US));}catch(Exception ignored){return "";}
  }
  public static boolean fullRelease(String s){return !releaseDate(s).isEmpty()&&!releaseDate(s).matches("\\d{4}");}
