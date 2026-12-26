@@ -43,7 +43,10 @@ public final class TmdbPosters {
  /** A candidate search result must tie the title and the poster to the same
   * movie/TV ID. Duplicated result tabs are deduplicated by ID. */
  public static Match searchMatch(Document d,String title,String release){
-  String base=base(d);if(!site(base)||!path(base).startsWith("/search"))return null;
+  return choose(searchCandidates(d),title,release);
+ }
+ public static List<Match> searchCandidates(Document d){
+  String base=base(d);if(!site(base)||!path(base).startsWith("/search"))return Collections.emptyList();
   Map<String,Match> all=new LinkedHashMap<>();
   for(Element a:d.select("a[href]")){
    String u=a.absUrl("href"),id=mediaId(u);if(id.isEmpty())continue;
@@ -65,7 +68,7 @@ public final class TmdbPosters {
    Match prev=all.get(id);if(prev!=null){posters.addAll(prev.posters);if(y.isEmpty())y=prev.year;if(overview.isEmpty())overview=prev.overview;}
    all.put(id,new Match(u,actual,y,original,PosterSearch.rank(posters),overview));
   }
-  return choose(all.values(),title,release);
+  return new ArrayList<>(all.values());
  }
  private static Match choose(Collection<Match> matches,String title,String release){
   String expected=PosterSearch.releaseYear(title,release);

@@ -24,6 +24,7 @@ public final class V32Instrumentation extends Instrumentation {
    Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(context.getPackageName(),"com.jayflyhigh.marquee.home.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
    activity=startActivitySync(intent);idle();
    check(stage().equals("home"),"launch Movies");
+   printerVolumeSetting();
    posterGestures();
    posterLibrary();
    ListView list=(ListView)field(activity,"homeListView");check(list!=null&&list.getAdapter().getCount()==120&&list.getChildCount()<120,"home list virtualized");
@@ -300,6 +301,21 @@ public final class V32Instrumentation extends Instrumentation {
   context.getSharedPreferences("marquee_reminders",0).edit().clear().commit();
  }
  /** Exercise the real View with pointer IDs, including lifting the first finger. */
+ private void printerVolumeSetting()throws Exception{
+  SharedPreferences prefs=context.getSharedPreferences("marquee",0);
+  main(()->{try{invoke(activity,"printingMenu",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
+  clickAccessible("Low printer volume");idle();
+  check("LOW".equals(prefs.getString("print.volume","")),"low printer volume saved");
+  clickAccessible("High printer volume");idle();
+  check("HIGH".equals(prefs.getString("print.volume","")),"high printer volume saved");
+  sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();
+  main(()->{try{invoke(activity,"printingMenu",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
+  AccessibilityNodeInfo selected=search(getUiAutomation().getRootInActiveWindow(),"High printer volume",false);
+  check(selected!=null&&selected.isChecked(),"volume selection restored in settings");
+  clickAccessible("Medium printer volume");idle();
+  check("MEDIUM".equals(prefs.getString("print.volume","")),"medium volume saved");
+  sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();
+ }
  private void posterLibrary()throws Exception{
   ListView list=(ListView)field(activity,"homeListView");
   check(list.getCount()==120&&list.getChildCount()<120,"showtime list recycles offscreen artwork");

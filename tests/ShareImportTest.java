@@ -80,6 +80,30 @@ public class ShareImportTest {
   films.add(new ShareImport.Film("The Batman","2022","tt1877830"));
   check(ShareImport.matchFilm(films,"batman","2022")==films.get(5),"missing article");
   check(!ShareImport.compatibleRelease("Dune 1984","Dune","2021"),"reject conflicting Google panel");
-  System.out.println("Browser, Google, shared subject, redirect and year checks passed.");
+  String typed=ShareImport.typedSearch("back to futre");
+  check(ShareImport.searchQuery(typed).equals("back to futre movie"),"typed search preserves the user's words");
+  check(ShareImport.needsCatalog(typed,typed),"typed title requires catalog verification");
+  check(ShareImport.matchFilm(films,ShareImport.fallback(typed,typed),"").title.equals("Back to the Future"),"correct misspelled title");
+  check(ShareImport.matchFilm(films,"back to fut","").title.equals("Back to the Future"),"complete partial words");
+  check(ShareImport.matchFilm(films,"back future","").title.equals("Back to the Future"),"complete title without minor words");
+  check(ShareImport.matchFilm(films,"back to fut","1986")==null,"never choose wrong year for fuzzy search");
+  String dated=ShareImport.typedSearch("dune 1984");
+  check(ShareImport.matchFilm(films,ShareImport.fallback(dated,dated),ShareImport.year(dated,dated))==films.get(0),"typed release hint");
+  films.add(new ShareImport.Film("Wonder Woman 1984","2020","tt7126948"));
+  String numericTitle=ShareImport.typedSearch("wonder woman 1984");
+  check(ShareImport.year(numericTitle,numericTitle).isEmpty(),"do not turn numeric titles into release-year searches");
+  check(ShareImport.matchFilm(films,ShareImport.fallback(numericTitle,numericTitle),"").title.equals("Wonder Woman 1984"),"preserve numeric title");
+  check(ShareImport.searchQuery(ShareImport.typedSearch("the lego movie")).equals("the lego movie"),"do not double movie suffix");
+  films.add(new ShareImport.Film("Interstellar","2014","tt0816692"));
+  check(ShareImport.matchFilm(films,"interstelar","").title.equals("Interstellar"),"single-word misspelling");
+  check(ShareImport.matchFilm(films,"interstel","").title.equals("Interstellar"),"single-word prefix");
+  films.add(new ShareImport.Film("Jurassic Park","1993","tt0107290"));
+  films.add(new ShareImport.Film("Jurassic World","2015","tt0369610"));
+  check(ShareImport.matchFilm(films,"jurassic","")==null,"ambiguous franchise fragment");
+  check(ShareImport.matchFilm(films,"jurassic par","").title.equals("Jurassic Park"),"distinct franchise title");
+  films.add(new ShareImport.Film("Rocky II","1979","tt0079817"));
+  check(ShareImport.matchFilm(films,"Rocky III","")==null,"never substitute another sequel for typo");
+  check(ShareImport.matchFilm(films,"random nonsense","")==null,"no unrelated auto import");
+  System.out.println("Browser, Google, shared subject, redirect, year and flexible title checks passed.");
  }
 }

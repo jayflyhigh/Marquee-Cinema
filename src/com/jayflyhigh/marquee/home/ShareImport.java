@@ -43,6 +43,14 @@ public final class ShareImport {
     ||host.equals("share.google")||host.equals("g.co")||host.equals("goo.gl")
     ||caption(raw).matches("(?is).*\\b(?:Google Search|Search Results|Bing Search|DuckDuckGo)\\s*$");
  }
+ /** Typed input is a search, not an already verified film title. */
+ public static String typedSearch(String input){
+  String query=input.trim();
+  // A bare trailing year can also be part of a real title (Wonder Woman 1984).
+  if(!query.matches("(?i).*\\b(?:movie|film|tv show|series|(?:19|20)\\d{2})$"))query+=" movie";
+  try{return "https://www.google.com/search?q="+URLEncoder.encode(query,"UTF-8");}
+  catch(Exception impossible){throw new IllegalStateException(impossible);}
+ }
  public static final class Film{
   public final String title,year,id;
   public Film(String title,String year,String id){this.title=title;this.year=year;this.id=id;}
@@ -67,6 +75,80 @@ public final class ShareImport {
      CoverSearch.movieAliasMatches(plain,film.title)?2:0;
    // Both providers return results in relevance order. Keep the first equal match.
    if(rank>score){best=film;score=rank;}
+  }
+  if(best!=null)return best;
+  // Fuzzy matches are used only for resolving identity, never for choosing artwork.
+  String query=catalogQuery(hint);
+  int bestScore=0,runnerUp=0;
+  Set<String> seen=new HashSet<>();
+  for(Film film:films){
+   if(!seen.add(film.id)||(!year.isEmpty()&&!year.equals(film.year))||!compatibleRelease(hint,film.title,film.year))continue;
+   int rank=similarity(query,film.title);
+   if(rank>bestScore){runnerUp=bestScore;bestScore=rank;best=film;}
+   else if(rank>runnerUp)runnerUp=rank;
+  }
+  return bestScore>=70&&bestScore-runnerUp>=6?best:null;
+ }
+ private static String normalized(String s){
+  return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+","")
+    .toLowerCase(Locale.ROOT).replaceAll("[’']","").replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
+ }
+ private static List<String> meaningful(String s){
+  Set<String> minor=new HashSet<>(Arrays.asList("the","a","an","of","and","to","in","on","for","at","with","by","from"));
+  List<String> out=new ArrayList<>();
+  for(String word:normalized(s).split(" "))if(!word.isEmpty()&&!minor.contains(word))out.add(word);
+  return out;
+ }
+ private static String numbers(List<String> words){
+  StringBuilder out=new StringBuilder();
+  for(String w:words){
+   String n=w;
+   switch(w){
+    case "one":case "i":n="1";break;
+    case "two":case "ii":n="2";break;
+    case "three":case "iii":n="3";break;
+    case "four":case "iv":n="4";break;
+    case "five":case "v":n="5";break;
+    case "six":case "vi":n="6";break;
+   }
+   if(n.matches("[0-9]+"))out.append(n).append(' ');
+  }
+  return out.toString();
+ }
+ private static int distance(String a,String b){
+  int[][] d=new int[a.length()+1][b.length()+1];
+  for(int i=0;i<=a.length();i++)d[i][0]=i;
+  for(int j=0;j<=b.length();j++)d[0][j]=j;
+  for(int i=1;i<=a.length();i++)for(int j=1;j<=b.length();j++){
+   int cost=a.charAt(i-1)==b.charAt(j-1)?0:1;
+   d[i][j]=Math.min(d[i-1][j-1]+cost,Math.min(d[i-1][j]+1,d[i][j-1]+1));
+   if(i>1&&j>1&&a.charAt(i-1)==b.charAt(j-2)&&a.charAt(i-2)==b.charAt(j-1))d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1);
+  }
+  return d[a.length()][b.length()];
+ }
+ private static int similarity(String query,String title){
+  List<String> a=meaningful(query),b=meaningful(title);
+  if(a.isEmpty()||b.isEmpty()||!numbers(a).equals(numbers(b)))return 0;
+  String x=String.join("",a),y=String.join("",b);
+  if(x.length()<4||x.length()>120||y.length()>180)return 0;
+  if(x.equals(y))return 99;
+  int longest=Math.max(x.length(),y.length()),edits=distance(x,y);
+  int best=0;
+  if(edits<=Math.min(3,Math.max(1,longest/5))&&edits*5<=longest)
+   best=98-(edits*100/longest);
+  // Ordered, consecutive significant words, including a partially typed last word.
+  if(a.size()<=b.size()&&(a.size()>1||x.length()>=5)){
+   for(int offset=0;offset+a.size()<=b.size();offset++){
+    boolean ok=true;
+    for(int i=0;i<a.size();i++){
+     String q=a.get(i),t=b.get(offset+i);
+     if(!q.equals(t)&&!(i==a.size()-1&&q.length()>=3&&t.startsWith(q))){ok=false;break;}
+    }
+    if(ok&&(a.size()>1||b.size()==1||x.length()>=6)){
+     int coverage=Math.min(100,x.length()*100/y.length());
+     best=Math.max(best,70+coverage/5);
+    }
+   }
   }
   return best;
  }

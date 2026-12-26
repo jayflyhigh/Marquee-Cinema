@@ -9,8 +9,10 @@ final class PrinterAudio {
     private SoundPool pool;
     final int engage, feed, latch, tear, confirm;
     private int motor;
+    private final float gain;
 
-    PrinterAudio(Context context, boolean enabled) {
+    PrinterAudio(Context context, boolean enabled, PrinterVolume volume) {
+        gain = volume.gain;
         manager = context.getSystemService(AudioManager.class);
         if (enabled) {
             AudioAttributes attributes = new AudioAttributes.Builder()
@@ -33,7 +35,7 @@ final class PrinterAudio {
     void play(int sound, float rate) {
         if (pool == null || manager == null || manager.getRingerMode() != AudioManager.RINGER_MODE_NORMAL
                 || manager.isStreamMute(AudioManager.STREAM_SYSTEM)) return;
-        int stream = pool.play(sound, .68f, .68f, 1, 0, rate);
+        int stream = pool.play(sound, gain, gain, 1, 0, rate);
         if (sound == feed) motor = stream;
     }
 

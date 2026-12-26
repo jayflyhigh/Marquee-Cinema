@@ -212,7 +212,7 @@ public class Importer {
    if(!verified)m.title=hint;
    verified=google(search,m,imgs)||verified;
    if(verified&&!ShareImport.compatibleRelease(original,m.title,m.release)){
-    m=sharedDraft(raw);m.searchOrigin=true;verified=false;imgs=new URLs();
+    m=sharedDraft(raw);m.searchOrigin=true;m.title=original;verified=false;imgs=new URLs();
    }
    if(!verified){
     m.title=original;
@@ -227,6 +227,14 @@ public class Importer {
    Document catalog=get(TmdbPosters.searchUrl(ShareImport.catalogQuery(m.title)));
    TmdbPosters.Match match=TmdbPosters.searchMatch(catalog,m.title,m.release);
    if(match==null)match=TmdbPosters.searchMatch(catalog,hint,m.release);
+   if(match==null&&m.searchOrigin){
+    List<TmdbPosters.Match> records=TmdbPosters.searchCandidates(catalog);
+    List<ShareImport.Film> choices=new ArrayList<>();
+    for(TmdbPosters.Match record:records)if(!record.year.isEmpty())
+     choices.add(new ShareImport.Film(record.title,record.year,record.url));
+    ShareImport.Film found=ShareImport.matchFilm(choices,m.title,m.release);
+    if(found!=null)for(TmdbPosters.Match record:records)if(record.url.equals(found.id)){match=record;break;}
+   }
    if(match!=null&&ShareImport.compatibleRelease(m.title,match.title,match.year)
       &&(m.release.isEmpty()||match.year.isEmpty()||PosterSearch.releaseYear("",m.release).equals(match.year))){
     m.title=match.title;m.release=choose(match.year,m.release);verified=true;

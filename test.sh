@@ -77,3 +77,7 @@ java -cp build/tests:libs/jsoup-1.24.1.jar GooglePanelTest
 
 javac -cp build/tests -d build/tests src/com/jayflyhigh/marquee/home/PrintStrip.java tests/PrintStripTest.java
 java -cp build/tests com.jayflyhigh.marquee.home.PrintStripTest
+
+# Receipt printer loudness preserves the previous default and bounds the gain.
+javac -d build/tests src/com/jayflyhigh/marquee/home/PrinterVolume.java tests/PrinterVolumeTest.java
+java -cp build/tests com.jayflyhigh.marquee.home.PrinterVolumeTest

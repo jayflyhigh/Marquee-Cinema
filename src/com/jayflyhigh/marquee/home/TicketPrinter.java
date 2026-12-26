@@ -41,7 +41,8 @@ final class TicketPrinter extends FrameLayout {
         automatic=prefs.getBoolean("print.auto",false)||!prefs.getBoolean("print.swipe",true);
         fast=prefs.getBoolean("print.fast",false);
         strip=new PrintStrip(movie.id,new int[]{1,0,0});
-        audio=new PrinterAudio(activity,prefs.getBoolean("print.sound",true));
+        audio=new PrinterAudio(activity,prefs.getBoolean("print.sound",true),
+                PrinterVolume.from(prefs.getString(PrinterVolume.KEY,PrinterVolume.MEDIUM.name())));
         dialog=new Dialog(activity,android.R.style.Theme_Material_NoActionBar_Fullscreen);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         Window window=dialog.getWindow();

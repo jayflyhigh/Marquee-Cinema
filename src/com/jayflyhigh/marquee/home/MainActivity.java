@@ -90,6 +90,25 @@ public class MainActivity extends Activity {
   add(box,text("Receipt Printing",23,WHITE,true));space(box,10);
   printSwitch(box,"enabled","Receipt printing animation","Print after saving a new screening",true);
   printSwitch(box,"sound","Printer sound effects","Use device sound settings",true);
+  add(box,text("Volume",16,WHITE,true));space(box,8);
+  RadioGroup volume=new RadioGroup(this);volume.setOrientation(RadioGroup.HORIZONTAL);
+  PrinterVolume selected=PrinterVolume.from(prefs.getString(PrinterVolume.KEY,PrinterVolume.MEDIUM.name()));
+  for(PrinterVolume level:PrinterVolume.values()){
+   RadioButton choice=periodChoice(level.label);
+   choice.setContentDescription(level.label+" printer volume");
+   RadioGroup.LayoutParams params=new RadioGroup.LayoutParams(0,-2,1);
+   if(level!=PrinterVolume.LOW)params.setMarginStart(dp(7));
+   volume.addView(choice,params);
+   if(level==selected)volume.check(choice.getId());
+   choice.setTag(level.name());
+  }
+  volume.setOnCheckedChangeListener((group,checkedId)->{
+   View choice=group.findViewById(checkedId);
+   if(choice!=null&&choice.getTag() instanceof String)
+    prefs.edit().putString(PrinterVolume.KEY,(String)choice.getTag()).apply();
+  });
+  add(box,volume);space(box,5);
+  add(box,text("Adjust printer sounds without changing device volume.",12,MUTED,false));space(box,12);
   printSwitch(box,"haptic","Haptic feedback","Feel the rollers and paper release",true);
   Switch swipe=printSwitch(box,"swipe","Swipe to collect","Pull or tap the instruction to collect",true);
   Switch auto=printSwitch(box,"auto","Automatic collection","Collect shortly after printing",false);
@@ -245,10 +264,10 @@ public class MainActivity extends Activity {
  }
  private void addMovieDialog(){
   LinearLayout box=vertical();add(box,text("Add a movie",24,WHITE,true));space(box,10);
-  add(box,text("Enter a movie title or paste a movie link.",14,MUTED,false));space(box,12);
+  add(box,text("Enter any part of a movie title or paste a movie link.",14,MUTED,false));space(box,12);
   EditText query=editField("Movie title or link","",false);add(box,query);space(box,12);
   final Dialog[] menu={null};
-  add(box,button("Find movie",true,()->{String value=query.getText().toString().trim();if(value.isEmpty()){query.setError("Enter a movie title or link");return;}menu[0].dismiss();importMovie(value);}));
+  add(box,button("Find movie",true,()->{String value=query.getText().toString().trim();if(value.isEmpty()){query.setError("Enter a movie title or link");return;}menu[0].dismiss();importMovie(Importer.findUrl(value).isEmpty()?ShareImport.typedSearch(value):value);}));
   space(box,9);add(box,button("Search Google instead",false,()->{menu[0].dismiss();openLink("https://www.google.com/");}));
   menu[0]=sheet(box);
  }
@@ -899,7 +918,7 @@ public class MainActivity extends Activity {
     if(token!=importToken||isFinishing()||isDestroyed()||!"import".equals(stage))return;
     Runnable deliver=()->{
      if(result.title.isEmpty()){
-      importToken++;home();toast("Couldn’t identify this movie. Share its movie page or include the release year.");
+      importToken++;home();toast("Couldn’t confidently identify this movie. Try a few more words or its release year.");
       return;
      }
      finishImport(token,result);
