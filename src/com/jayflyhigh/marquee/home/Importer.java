@@ -230,7 +230,15 @@ public class Importer {
     String tm="https://www.themoviedb.org/movie/"+tmdb;
     String file=wikiClaim(claims,"P3383");
     String poster=file.isEmpty()?"":"https://commons.wikimedia.org/wiki/Special:FilePath/"+URLEncoder.encode(file.replace(' ','_'),"UTF-8").replace("+","%20")+"?width=400";
-    options.add(new MovieSuggestions.Option(title,year,im,tm,tm,poster,new MovieDetails("","","","",year),1));
+    MovieDetails facts=new MovieDetails("","","","",year);
+    if(!im.isEmpty()&&poster.isEmpty())try{
+     Document page=get(im);
+     if(ScreeningIdentity.mediaId(im).equals(ScreeningIdentity.mediaId(page.location()))){
+      Movie canonical=new Movie();canonical.release=year;URLs images=new URLs();
+      if(structured(page,canonical,images,false)&&PosterSearch.matchingYear(title,year,canonical.release)){poster=images.poster;facts=detailsOf(canonical);}
+     }
+    }catch(Exception ignored){}
+    options.add(new MovieSuggestions.Option(title,year,im,tm,tm,poster,facts,1));
    }
    publish.accept(options);
   });
@@ -758,6 +766,10 @@ public class Importer {
   if(requested.isEmpty()||!requested.equals(ScreeningIdentity.mediaId(page.location())))return new MovieDetails("","");
   Movie probe=new Movie();probe.title=title;probe.release=release;
   MovieDetails data=structured(page,probe,new URLs(),true)?detailsOf(probe):new MovieDetails("","");
+  if(data.empty()){
+   Movie canonical=new Movie();canonical.release=release;
+   if(structured(page,canonical,new URLs(),false)&&PosterSearch.matchingYear(title,release,canonical.release))data=detailsOf(canonical);
+  }
   return data.fillVerified(imdbPageFacts(page,title,release));
  }
  private void wikiMetadata(String title,String release,Consumer<MovieDetails> publish)throws Exception{
