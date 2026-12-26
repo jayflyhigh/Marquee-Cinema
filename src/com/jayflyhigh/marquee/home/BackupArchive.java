@@ -11,17 +11,18 @@ import java.util.zip.*;
 /** Portable ZIP backup. No original device paths or credentials are exported. */
 final class BackupArchive {
  static final int MAX_ART=12*1024*1024,MAX_MANIFEST=8*1024*1024,MAX_TOTAL=256*1024*1024;
- static void exportTo(Context c,OutputStream stream,String films,String genres,String locations)throws Exception{
+ static void exportTo(Context c,OutputStream stream,String films,String genres,String locations,String history)throws Exception{
   JSONObject manifest=new JSONObject();manifest.put("format",1);manifest.put("genres",new JSONArray(genres));manifest.put("locations",new JSONArray(locations));
-  JSONArray movies=new JSONArray(films);Map<String,String> art=new LinkedHashMap<>();long total=0;
-  for(int i=0;i<movies.length();i++){
+  JSONArray movies=new JSONArray(films),receipts=new JSONArray(history);Map<String,String> art=new LinkedHashMap<>();long total=0;
+  List<JSONObject> records=new ArrayList<>();for(int i=0;i<movies.length();i++)records.add(movies.getJSONObject(i));for(int i=0;i<receipts.length();i++)records.add(receipts.getJSONObject(i).getJSONObject("movie"));
+  for(JSONObject movie:records){
    String key="poster";
-   JSONObject movie=movies.getJSONObject(i);movie.remove("cover");movie.remove("coverOrigin");movie.remove("coverPolicy");String path=movie.optString(key);File f=new File(path);
+   movie.remove("cover");movie.remove("coverOrigin");movie.remove("coverPolicy");String path=movie.optString(key);File f=new File(path);
    if(path.isEmpty()||!f.isFile()||!ArtworkFiles.owned(c,f)){movie.put(key,"");continue;}
    if(f.length()>MAX_ART)throw new IOException("Artwork exceeds backup size limit");
    if(!art.containsKey(path)){total+=f.length();if(total>MAX_TOTAL)throw new IOException("Backup is too large");art.put(path,"art/"+art.size()+".jpg");}movie.put(key,art.get(path));
   }
-  manifest.put("movies",movies);
+  manifest.put("movies",movies);manifest.put("receipts",receipts);
   try(ZipOutputStream zip=new ZipOutputStream(stream)){
    byte[] metadata=manifest.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);if(metadata.length>MAX_MANIFEST)throw new IOException("Backup metadata too large");
    zip.putNextEntry(new ZipEntry("manifest.json"));zip.write(metadata);zip.closeEntry();
@@ -29,7 +30,7 @@ final class BackupArchive {
   }
  }
  static final class Restored{
-  final List<Movie> movies=new ArrayList<>();final List<String> genres=new ArrayList<>(),locations=new ArrayList<>();
+  final List<Movie> movies=new ArrayList<>();final List<ReceiptHistory.Entry> receipts=new ArrayList<>();boolean hasReceiptHistory;final List<String> genres=new ArrayList<>(),locations=new ArrayList<>();
  }
  static Restored read(Context c,InputStream stream)throws Exception{
   File stage=new File(c.getCacheDir(),"restore-"+UUID.randomUUID());if(!stage.mkdir())throw new IOException("Cannot stage backup");
@@ -64,10 +65,22 @@ final class BackupArchive {
     if(!movie.tmdbUrl.isEmpty()&&!ScreeningIdentity.mediaId(movie.tmdbUrl).startsWith("tmdb:"))movie.tmdbUrl="";
     result.movies.add(movie);
    }
+   JSONArray receiptRows=manifest.optJSONArray("receipts");result.hasReceiptHistory=receiptRows!=null;
+   if(receiptRows!=null){
+    if(receiptRows.length()>10000)throw new IOException("Too many receipts");
+    Set<String> receiptIds=new HashSet<>();
+    for(int i=0;i<receiptRows.length();i++){
+     ReceiptHistory.Entry receipt=ReceiptHistory.Entry.read(receiptRows.getJSONObject(i));Movie movie=receipt.movie;
+     if(!receiptIds.add(movie.id)||!movie.poster.isEmpty()&&!art.containsKey(movie.poster))throw new IOException("Invalid receipt");
+     for(int count:movie.tickets)if(count<0||count>99)throw new IOException("Invalid receipt tickets");
+     result.receipts.add(receipt);
+    }
+   }
    readLabels(manifest.getJSONArray("genres"),result.genres);readLabels(manifest.getJSONArray("locations"),result.locations);
    // Commit images only after all records are validated, using immutable content hashes.
    Map<String,String> paths=new HashMap<>();
    for(Movie movie:result.movies){movie.poster=restoreArt(c,movie.poster,art,paths);}
+   for(ReceiptHistory.Entry receipt:result.receipts)receipt.movie.poster=restoreArt(c,receipt.movie.poster,art,paths);
    return result;
   }finally{File[] files=stage.listFiles();if(files!=null)for(File file:files)file.delete();stage.delete();}
  }

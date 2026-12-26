@@ -27,7 +27,7 @@ public class MainActivity extends Activity {
  private static final int BG=0xff121014,PANEL=0xff201d22,PANEL2=0xff292127,WHITE=0xfffff4e9,MUTED=0xffc5b3b7,ACCENT=0xffefb47c,LINE=0xff42343d;
  private static final String ALL=GenreChoices.ALL; private static final int PICK_IMAGE=801,PICK_ALARM=802,ALLOW_NOTIFICATIONS=803,EXPORT_BACKUP=804,IMPORT_BACKUP=805;
  private LinearLayout root,timeContent,dateRail; private ScrollView showView,receiptView;private AbsListView homeListView;private int homePosition=0,homeOffset=0;private String homeGenre="";private final PosterImageLoader imageLoader=new PosterImageLoader();private TextView dateBtn,locBtn,locHeader,savedScreening;
- private android.content.SharedPreferences prefs;private final ArrayList<Movie> movies=new ArrayList<>();private final ArrayList<String> genres=new ArrayList<>(),locations=new ArrayList<>();
+ private android.content.SharedPreferences prefs;private final ArrayList<Movie> movies=new ArrayList<>();private ReceiptHistory receiptHistory=new ReceiptHistory();private final ArrayList<String> genres=new ArrayList<>(),locations=new ArrayList<>();
  private String activeGenre=ALL,stage="home";private Movie draft;private LocalDate day;private String location="Living Room";private int selectedMinute=-1;private boolean showPm=false;private int[] counts={0,0,0};
  private int importToken=0,showScroll=0;private Future<?> importJob;private String pendingImage="poster",pendingReminderId="",receiptId="",returnReceiptId="";private int receiptScroll=0;
  private boolean lastExactPermission,notificationPromptActive=false,backupBusy=false;
@@ -61,7 +61,8 @@ public class MainActivity extends Activity {
  @Override public void onCreate(Bundle state){
   super.onCreate(state);SafeArea.configure(getWindow());getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);prefs=getSharedPreferences("marquee",MODE_PRIVATE);load();pool.submit(()->{new Importer(MainActivity.this).warmSearchCatalog();runOnUiThread(()->{if(!isDestroyed()&&movieSearch!=null)movieSearch.refresh();});});CatalogUpdateJob.schedule(this);homePosition=prefs.getInt("homePosition",0);homeOffset=prefs.getInt("homeOffset",0);homeGenre=activeGenre;if(state==null)state=restoreDraft();
   pendingReminderId=state==null?"":state.getString("pendingReminderId","");metadataFollowId=state==null?"":state.getString("metadataFollowId","");lastExactPermission=MovieReminders.exactAllowed(this);scheduleCleanup();
-  if(state!=null&&state.containsKey("receiptId")){Movie saved=savedById(state.getString("receiptId",""));if(saved!=null){receiptScroll=state.getInt("receiptScroll",0);renderReceipt(saved);return;}}
+  if(state!=null)homeMode=state.getString("homeMode",homeMode);
+  if(state!=null&&state.containsKey("receiptId")){Movie saved=receiptMovie(state.getString("receiptId",""));if(saved!=null){receiptScroll=state.getInt("receiptScroll",0);renderReceipt(saved);return;}}
   if(state!=null&&state.containsKey("draft"))try{returnReceiptId=state.getString("returnReceiptId","");draft=new Movie(new JSONObject(state.getString("draft")));day=LocalDate.parse(state.getString("day"));if(day.isBefore(LocalDate.now()))day=LocalDate.now();location=state.getString("location",LocationChoices.first(locations));selectedMinute=state.getInt("minute",-1);showPm=state.getBoolean("showPm",Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now()));counts=state.getIntArray("counts");if(counts==null)counts=new int[]{0,0,0};showScroll=state.getInt("scroll",0);pendingImage="poster";requestArtwork(draft,false);if("tickets".equals(state.getString("stage"))&&selectedMinute>=0)tickets();else showtimes();handleIntent(getIntent());return;}catch(Exception ignored){}
   String pending=prefs.getString("pendingImport","");if(!pending.isEmpty()&&!Intent.ACTION_SEND.equals(getIntent().getAction())&&!Intent.ACTION_SEND_MULTIPLE.equals(getIntent().getAction())){importMovie(pending);return;}home();handleIntent(getIntent());
  }
@@ -71,7 +72,7 @@ public class MainActivity extends Activity {
  }
  @Override protected void onPause(){foreground=false;if(movieSearch!=null){movieSearch.cancelPending();suggestionPosters.retain(Collections.emptyList());}if(printer!=null)printer.finish();rememberHome();persistDraft();clockHandler.removeCallbacks(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);super.onPause();}
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);if(printer!=null)printer.finish();setIntent(i);handleIntent(i);}
- @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("pendingReminderId",pendingReminderId);b.putString("metadataFollowId",metadataFollowId);if("receipt".equals(stage)&&!receiptId.isEmpty()){b.putString("receiptId",receiptId);b.putInt("receiptScroll",receiptView==null?receiptScroll:receiptView.getScrollY());}if(draft!=null&&!"home".equals(stage)&&day!=null){b.putString("draft",draft.json().toString());b.putString("returnReceiptId",returnReceiptId);b.putString("day",day.toString());b.putString("location",location);b.putInt("minute",selectedMinute);b.putBoolean("showPm",showPm);b.putIntArray("counts",counts);b.putString("stage",stage);b.putString("pendingImage",pendingImage);b.putInt("scroll",showView!=null?showView.getScrollY():showScroll);}}
+ @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("homeMode",homeMode);b.putString("pendingReminderId",pendingReminderId);b.putString("metadataFollowId",metadataFollowId);if("receipt".equals(stage)&&!receiptId.isEmpty()){b.putString("receiptId",receiptId);b.putInt("receiptScroll",receiptView==null?receiptScroll:receiptView.getScrollY());}if(draft!=null&&!"home".equals(stage)&&day!=null){b.putString("draft",draft.json().toString());b.putString("returnReceiptId",returnReceiptId);b.putString("day",day.toString());b.putString("location",location);b.putInt("minute",selectedMinute);b.putBoolean("showPm",showPm);b.putIntArray("counts",counts);b.putString("stage",stage);b.putString("pendingImage",pendingImage);b.putInt("scroll",showView!=null?showView.getScrollY():showScroll);}}
  private void cancelAbandonedDraft(){
   if(draft==null||savedById(draft.id)!=null)return;String prefix=draft.id+"|";
   Iterator<Map.Entry<String,Future<?>>> iterator=lookupJobs.entrySet().iterator();
@@ -179,12 +180,12 @@ public class MainActivity extends Activity {
  private void backupResult(int request,Uri uri){
   if(uri==null||backupBusy)return;backupBusy=true;
   if(request==EXPORT_BACKUP){
-   String films=prefs.getString("movies","[]"),g=prefs.getString("genres","[]"),l=prefs.getString("locations","[]");
-   pool.submit(()->{boolean success=false;try(OutputStream output=getContentResolver().openOutputStream(uri,"wt")){if(output==null)throw new IOException("Cannot open backup");BackupArchive.exportTo(this,output,films,g,l);success=true;}catch(Exception ignored){}final boolean ok=success;runOnUiThread(()->{backupBusy=false;if(!isDestroyed())toast(ok?"Cinema backup exported":"Backup failed. Check available space and delete incomplete file.");});});
+   String history=receiptHistory.json();String films=prefs.getString("movies","[]"),g=prefs.getString("genres","[]"),l=prefs.getString("locations","[]");
+   pool.submit(()->{boolean success=false;try(OutputStream output=getContentResolver().openOutputStream(uri,"wt")){if(output==null)throw new IOException("Cannot open backup");BackupArchive.exportTo(this,output,films,g,l,history);success=true;}catch(Exception ignored){}final boolean ok=success;runOnUiThread(()->{backupBusy=false;if(!isDestroyed())toast(ok?"Cinema backup exported":"Backup failed. Check available space and delete incomplete file.");});});
   }else{
    pool.submit(()->{BackupArchive.Restored result=null;try(InputStream input=getContentResolver().openInputStream(uri)){if(input==null)throw new IOException("Missing backup");result=BackupArchive.read(this,input);}catch(Exception ignored){}
     final BackupArchive.Restored backup=result;runOnUiThread(()->{backupBusy=false;if(isDestroyed())return;if(backup==null){toast("Invalid or incomplete backup. Nothing was restored.");return;}
-     new AlertDialog.Builder(this).setTitle("Restore cinema backup?").setMessage(backup.movies.size()+" screenings found. Existing screenings will be kept; unchanged IDs will be skipped. Conflicting IDs will be imported separately.").setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->mergeBackup(backup)).show();
+     new AlertDialog.Builder(this).setTitle("Restore cinema backup?").setMessage(backup.movies.size()+" screenings and "+backup.receipts.size()+" archived receipts found. Existing entries will be kept; unchanged IDs will be skipped.").setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->mergeBackup(backup)).show();
     });
    });
   }
@@ -200,9 +201,13 @@ public class MainActivity extends Activity {
    }
    movies.add(incoming);added++;
   }
+  for(ReceiptHistory.Entry entry:backup.receipts)receiptHistory.add(entry);
+  if(!backup.hasReceiptHistory)receiptHistory.migrate(backup.movies);
   for(String g:backup.genres)addUnique(genres,g);for(String l:backup.locations)addUnique(locations,l);sortGenres();persist();MovieReminders.rebuild(this,false);home();toast(added+" screenings restored");maybePromptReminderAccess();
  }
  private void load(){boolean cleaned=false;try{JSONArray a=new JSONArray(prefs.getString("movies","[]"));for(int i=0;i<a.length();i++){JSONObject record=a.getJSONObject(i);Movie m=new Movie(record);if(record.has("cover")||record.has("coverOrigin")||record.has("coverPolicy")||!m.title.equals(record.optString("title"))||!m.release.equals(record.optString("release")))cleaned=true;movies.add(m);}}catch(Exception ignored){}
+  receiptHistory=ReceiptHistory.restore(prefs.getString(ReceiptHistory.PREF,"[]"));
+  if(!prefs.getBoolean("receiptHistoryMigrated",false)){receiptHistory.migrate(movies);cleaned=true;}
   genres.addAll(Arrays.asList(Importer.GENRES));addStored(genres,"genres");loadLocations();for(Movie m:movies)for(String g:splitGenres(m.genre))addUnique(genres,g);sortGenres();activeGenre=GenreChoices.canonical(genres,prefs.getString("filter",ALL));if(!GenreChoices.choices(genres,"").contains(activeGenre))activeGenre=ALL;if(cleaned)persist();}
  private void loadLocations(){
   ArrayList<String> stored=null;
@@ -216,7 +221,7 @@ public class MainActivity extends Activity {
  private void addStored(ArrayList<String> list,String key){try{JSONArray a=new JSONArray(prefs.getString(key,"[]"));for(int i=0;i<a.length();i++)addUnique(list,a.getString(i));}catch(Exception ignored){}}
  private void addUnique(ArrayList<String> list,String s){s=s.trim();if(s.isEmpty())return;for(String a:list)if(a.equalsIgnoreCase(s))return;list.add(s);}
  private void sortGenres(){genres.sort(String.CASE_INSENSITIVE_ORDER);}
- private void persist(){JSONArray a=new JSONArray();for(Movie m:movies)a.put(m.json());prefs.edit().putString("movies",a.toString()).putString("genres",new JSONArray(genres).toString()).putString("locations",new JSONArray(locations).toString()).putString("filter",activeGenre).apply();if(genreMenu!=null&&genreMenu.isShowing()&&genreAdapter!=null)genreAdapter.refresh();scheduleCleanup();}
+ private void persist(){receiptHistory.enrich(movies);JSONArray a=new JSONArray();for(Movie m:movies)a.put(m.json());prefs.edit().putString("movies",a.toString()).putString(ReceiptHistory.PREF,receiptHistory.json()).putBoolean("receiptHistoryMigrated",true).putString("genres",new JSONArray(genres).toString()).putString("locations",new JSONArray(locations).toString()).putString("filter",activeGenre).apply();if(genreMenu!=null&&genreMenu.isShowing()&&genreAdapter!=null)genreAdapter.refresh();scheduleCleanup();}
  private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private LinearLayout vertical(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
  private LinearLayout horizontal(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.HORIZONTAL);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
@@ -555,32 +560,39 @@ public class MainActivity extends Activity {
    TextView num=text(String.valueOf(now.getDayOfMonth()),23,WHITE,true);num.setGravity(Gravity.CENTER);num.setIncludeFontPadding(false);add(date,num);intro.addView(date);
   }add(root,intro);
   FrameLayout frame=new FrameLayout(this);root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
+  final boolean library=homeMode.equals("movies"),history=homeMode.equals("receipts");
   ArrayList<Movie> filtered=new ArrayList<>();
   for(Movie m:movies)if(visible(m)&&(!homeMode.equals("showtimes")||upcoming(m)))filtered.add(m);
-  if(homeMode.equals("showtimes"))filtered.sort(screeningOrder());
-  else if(homeMode.equals("receipts"))filtered.sort(screeningOrder().reversed());
-  else filtered.sort(Comparator.comparing((Movie m)->m.title,String.CASE_INSENSITIVE_ORDER).thenComparing(screeningOrder()));
-  if(filtered.isEmpty()){
+  filtered.sort(screeningOrder());
+  List<CinemaCollection.Film> films=library?CinemaCollection.group(filtered):Collections.emptyList();
+  List<ReceiptHistory.Entry> receipts=new ArrayList<>();
+  if(history)for(ReceiptHistory.Entry entry:receiptHistory.ordered())if(visible(entry.movie))receipts.add(entry);
+  int itemCount=history?receipts.size():library?films.size():filtered.size();
+  if(itemCount==0){
    LinearLayout empty=vertical();empty.setGravity(Gravity.CENTER);pad(empty,24,20,24,30);ScrollView guide=scroller(empty);guide.setFillViewport(true);frame.addView(guide,new FrameLayout.LayoutParams(-1,-1));
-   TextView emptyTitle=text(movies.isEmpty()?"Your cinema awaits":homeMode.equals("showtimes")?"No upcoming showtimes":"No matching movies",23,WHITE,true);emptyTitle.setGravity(Gravity.CENTER);add(empty,emptyTitle);space(empty,10);
-   TextView detail=text(movies.isEmpty()?"Add a movie by its title, or share a movie page from Google. Choose your showtime and print a receipt.":homeMode.equals("showtimes")?"Your saved movies and past screenings are still available in Movies and Receipts.":"Choose another genre to see your saved movies.",15,MUTED,false);detail.setGravity(Gravity.CENTER);add(empty,detail);space(empty,18);
-   add(empty,button(movies.isEmpty()?"Add a movie":homeMode.equals("showtimes")?"Browse saved movies":"Clear genre filter",true,()->{if(movies.isEmpty())addMovieDialog();else if(homeMode.equals("showtimes"))selectHomeMode("movies");else{activeGenre=ALL;persist();home();}}));
+   String emptyHeading=history?"No receipts":library?"No movies":"No upcoming showtimes";
+   TextView emptyTitle=text(emptyHeading,23,WHITE,true);emptyTitle.setGravity(Gravity.CENTER);add(empty,emptyTitle);space(empty,10);
+   String help=history?"Your purchased screening receipts will appear here.":library?"Add movies to build your collection.":"Schedule a movie to see your next showtime.";
+   if(!activeGenre.equals(ALL))help="No results for "+activeGenre+". Choose another genre.";
+   TextView detail=text(help,15,MUTED,false);detail.setGravity(Gravity.CENTER);add(empty,detail);space(empty,18);
+   add(empty,button(!activeGenre.equals(ALL)?"Clear genre filter":movies.isEmpty()||library?"Add a movie":"Browse movies",true,()->{if(!activeGenre.equals(ALL)){activeGenre=ALL;persist();home();}else if(movies.isEmpty()||library)addMovieDialog();else selectHomeMode("movies");}));
   }else{
    ListView list=new ListView(this);list.setDivider(null);list.setDividerHeight(0);pad(list,17,0,17,12);list.setClipToPadding(false);list.setCacheColorHint(Color.TRANSPARENT);list.setSelector(new ColorDrawable(Color.TRANSPARENT));
-   final boolean spotlight=homeMode.equals("showtimes");
    list.setAdapter(new BaseAdapter(){
-    public int getCount(){return filtered.size();}
-    public Movie getItem(int position){return filtered.get(position);}
+    public int getCount(){return itemCount;}
+    public Object getItem(int position){return history?receipts.get(position):library?films.get(position):filtered.get(position);}
     public long getItemId(int position){return position;}
-    public int getViewTypeCount(){return 3;}
-    public int getItemViewType(int position){return spotlight&&position==0?0:spotlight&&position==1?1:2;}
+    public int getViewTypeCount(){return 5;}
+    public int getItemViewType(int position){return library?3:history?4:position==0?0:position==1?1:2;}
     public View getView(int position,View convert,ViewGroup parent){
-     Movie movie=getItem(position);if(!hasImage(movie.poster))requestPoster(movie,false,false);
-     if(spotlight&&position==0){FeaturedScreening featured=convert instanceof FeaturedScreening?(FeaturedScreening)convert:new FeaturedScreening();featured.bind(movie);return featured;}
-     MovieRow row=convert instanceof MovieRow?(MovieRow)convert:new MovieRow(spotlight&&position==1);row.bind(movie);return row;
+     if(history){ReceiptHistoryRow row=convert instanceof ReceiptHistoryRow?(ReceiptHistoryRow)convert:new ReceiptHistoryRow();row.bind(receipts.get(position));return row;}
+     if(library){CollectionRow row=convert instanceof CollectionRow?(CollectionRow)convert:new CollectionRow();CinemaCollection.Film film=films.get(position);if(!hasImage(film.representative.poster))requestPoster(film.representative,false,false);row.bind(film);return row;}
+     Movie movie=filtered.get(position);if(!hasImage(movie.poster))requestPoster(movie,false,false);
+     if(position==0){FeaturedScreening featured=convert instanceof FeaturedScreening?(FeaturedScreening)convert:new FeaturedScreening();featured.bind(movie);return featured;}
+     MovieRow row=convert instanceof MovieRow?(MovieRow)convert:new MovieRow(position==1);row.bind(movie);return row;
     }
    });
-   homeListView=list;frame.addView(list,new FrameLayout.LayoutParams(-1,-1));list.setSelectionFromTop(Math.min(homePosition,filtered.size()-1),homeOffset);
+   homeListView=list;frame.addView(list,new FrameLayout.LayoutParams(-1,-1));list.setSelectionFromTop(Math.min(homePosition,itemCount-1),homeOffset);
   }
   View rule=new View(this);rule.setBackgroundColor(LINE);root.addView(rule,new LinearLayout.LayoutParams(-1,dp(1)));
   LinearLayout nav=horizontal();nav.setBackgroundColor(PANEL);pad(nav,5,1,5,1);
@@ -654,6 +666,53 @@ public class MainActivity extends Activity {
    title.setText(m.title.isEmpty()?"Movie":m.title);when.setText(shortDay(m));showtime.setText(ReceiptFormat.time(m.minute));meta.setText(movieMeta(m));loc.setText(LocationChoices.label(m.location));
    bindHomePoster(poster,m,dp(100),dp(150));wireMovieHold(stub,m);wireMovieHold(admission,m);stub.setContentDescription("Open "+m.title+" receipt");admission.setContentDescription("Receipt for "+m.title);wireMovieHold(body,m);body.setOnClickListener(v->openSaved(m));
   }
+ }
+ private final class CollectionRow extends LinearLayout {
+  final FrameLayout poster;final TextView title,meta,genre,description,count;final LinearLayout body,card;
+  CollectionRow(){
+   super(MainActivity.this);setOrientation(VERTICAL);pad(this,0,0,0,10);setLayoutParams(new AbsListView.LayoutParams(-1,-2));
+   card=horizontal();card.setGravity(Gravity.CENTER_VERTICAL);card.setBackground(shape(PANEL,13,LINE));pad(card,10,10,10,10);add(this,card);
+   poster=homePoster();card.addView(poster,new LinearLayout.LayoutParams(dp(76),dp(114)));
+   body=vertical();pad(body,12,0,6,0);card.addView(body,new LinearLayout.LayoutParams(0,-2,1));
+   title=text("",17,WHITE,true);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);add(body,title);
+   meta=text("",12,ACCENT,false);add(body,meta);genre=text("",11,MUTED,false);genre.setMaxLines(1);genre.setEllipsize(TextUtils.TruncateAt.END);add(body,genre);
+   description=text("",12,MUTED,false);description.setMaxLines(2);description.setEllipsize(TextUtils.TruncateAt.END);add(body,description);
+   count=text("",11,ACCENT,true);add(body,count);card.addView(text("›",23,MUTED,false));
+  }
+  void bind(CinemaCollection.Film film){
+   Movie movie=film.representative;title.setText(movie.title);meta.setText(movieMeta(movie));genre.setText(movie.genre);genre.setVisibility(movie.genre.isEmpty()?View.GONE:View.VISIBLE);
+   description.setText(movie.description);description.setVisibility(movie.description.isEmpty()?View.GONE:View.VISIBLE);int n=film.screenings.size();count.setText(n+" saved "+(n==1?"screening":"screenings"));
+   bindHomePoster(poster,movie,dp(152),dp(228));poster.setOnLongClickListener(v->{movieCollectionDetails(film);return true;});
+   card.setContentDescription("Movie details for "+movie.title);card.setOnClickListener(v->movieCollectionDetails(film));body.setOnClickListener(v->movieCollectionDetails(film));card.setFocusable(true);
+  }
+ }
+ private void movieCollectionDetails(CinemaCollection.Film film){
+  Movie m=film.representative;LinearLayout content=vertical();final Dialog[] dialog={null};
+  LinearLayout header=horizontal();header.setGravity(Gravity.TOP);FrameLayout image=art(m.poster,m.title);header.addView(image,new LinearLayout.LayoutParams(dp(95),dp(143)));image.setOnClickListener(v->{if(hasImage(m.poster))PosterViewer.show(this,image,m,imageLoader);});
+  LinearLayout labels=vertical();pad(labels,12,0,0,0);add(labels,text(m.title,22,WHITE,true));add(labels,text(movieMeta(m),13,ACCENT,true));if(!m.genre.isEmpty())add(labels,text(m.genre,13,MUTED,false));header.addView(labels,new LinearLayout.LayoutParams(0,-2,1));add(content,header);space(content,12);
+  if(!m.description.isEmpty())add(content,text(m.description,15,WHITE,false));space(content,16);
+  add(content,button("Schedule another showtime",true,()->{dialog[0].dismiss();Movie next=new Movie(m.json());next.id=UUID.randomUUID().toString();next.date="";next.minute=-1;next.tickets=new int[]{0,0,0};initDraft(next);}));space(content,14);
+  add(content,text("Saved screenings",17,WHITE,true));space(content,8);
+  List<Movie> screenings=new ArrayList<>(film.screenings);screenings.sort(screeningOrder().reversed());
+  for(Movie screening:screenings)menuItem(content,"calendar",shortDay(screening)+" · "+ReceiptFormat.time(screening.minute),LocationChoices.label(screening.location),WHITE,()->{dialog[0].dismiss();openSaved(screening);});
+  dialog[0]=sheet(content,button("Close",false,()->dialog[0].dismiss()));
+ }
+ private String receiptHistoryDate(ReceiptHistory.Entry entry){
+  if(entry.issuedAt<=0)return "SCREENING · "+LocalDate.parse(entry.movie.date).format(DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US)).toUpperCase(Locale.US);
+  return "ISSUED · "+Instant.ofEpochMilli(entry.issuedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US)).toUpperCase(Locale.US);
+ }
+ private final class ReceiptHistoryRow extends LinearLayout {
+  final TextView issued,title,showtime,guests;final LinearLayout paper;
+  ReceiptHistoryRow(){
+   super(MainActivity.this);setOrientation(VERTICAL);pad(this,0,0,0,10);setLayoutParams(new AbsListView.LayoutParams(-1,-2));
+   paper=horizontal();paper.setBackground(shape(RECEIPT_PAPER,9,0));pad(paper,14,12,14,12);add(this,paper);
+   paper.addView(menuIcon("receipt",RECEIPT_WINE),new LinearLayout.LayoutParams(dp(28),dp(28)));
+   LinearLayout details=vertical();pad(details,12,0,10,0);paper.addView(details,new LinearLayout.LayoutParams(0,-2,1));
+   issued=text("",10,RECEIPT_MUTED,true);add(details,issued);title=text("",17,RECEIPT_INK,true);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);add(details,title);
+   showtime=text("",12,RECEIPT_MUTED,false);add(details,showtime);guests=text("",12,RECEIPT_WINE,true);add(details,guests);
+   paper.addView(text("›",24,RECEIPT_WINE,true));paper.setFocusable(true);
+  }
+  void bind(ReceiptHistory.Entry entry){Movie m=entry.movie;issued.setText(receiptHistoryDate(entry));title.setText(m.title);showtime.setText(screeningLabel(m));guests.setText(m.count()+" "+(m.count()==1?"guest":"guests"));paper.setContentDescription("View receipt for "+m.title);paper.setOnClickListener(v->{receiptScroll=0;renderReceipt(receiptMovie(m.id));});}
  }
  private FrameLayout art(String file,String title){FrameLayout frame=new FrameLayout(this);bindArt(frame,file,title,ImageView.ScaleType.FIT_CENTER);return frame;}
  private void bindArt(FrameLayout f,String file,String title,ImageView.ScaleType scale){
@@ -780,15 +839,22 @@ public class MainActivity extends Activity {
  }
  private boolean receiptShareBusy=false;
  private final ExecutorService receiptSharePool=Executors.newSingleThreadExecutor();
+ private Movie receiptMovie(String id){
+  ReceiptHistory.Entry entry=receiptHistory.find(id);if(entry==null)return savedById(id);
+  Movie snapshot=new Movie(entry.movie.json());snapshot.receiptCodeId=entry.sourceId;Movie source=savedById(entry.sourceId);
+  if(source!=null&&CinemaCollection.same(snapshot,source)){Importer.fillDetails(snapshot,Importer.detailsOf(source));if(!hasImage(snapshot.poster))snapshot.poster=source.poster;}
+  return snapshot;
+ }
  private void renderReceipt(Movie m){
-  cancelAbandonedDraft();draft=null;clearDraft();receiptId=m.id;metadataFollowId=m.id;returnReceiptId="";start("receipt");requestMetadata(m,false);
+  if(m==null){home();return;}boolean archived=receiptHistory.find(m.id)!=null;
+  cancelAbandonedDraft();draft=null;clearDraft();receiptId=m.id;metadataFollowId=archived?"":m.id;returnReceiptId="";start("receipt");if(!archived)requestMetadata(m,false);
   LinearLayout bar=horizontal();pad(bar,12,8,14,8);
-  bar.addView(iconButton("‹","Back to Movies",()->home()),new LinearLayout.LayoutParams(dp(44),dp(48)));
+  bar.addView(iconButton("‹",archived?"Back to Receipts":"Back to Movies",()->home()),new LinearLayout.LayoutParams(dp(44),dp(48)));
   bar.addView(text("Receipt",27,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
   TextView share=button("Share",false,()->{});share.setContentDescription("Share receipt");
   share.setTextColor(ACCENT);share.setEnabled(!receiptShareBusy);
   LinearLayout.LayoutParams shareParams=new LinearLayout.LayoutParams(-2,dp(44));shareParams.setMargins(dp(4),0,dp(4),0);bar.addView(share,shareParams);
-  bar.addView(iconButton("⋯","Movie options",()->{Movie current=savedById(receiptId);if(current!=null)savedMenu(current);}),new LinearLayout.LayoutParams(dp(48),dp(48)));add(root,bar);
+  if(!archived)bar.addView(iconButton("⋯","Movie options",()->{Movie current=savedById(receiptId);if(current!=null)savedMenu(current);}),new LinearLayout.LayoutParams(dp(48),dp(48)));add(root,bar);
   LinearLayout outer=vertical();outer.setGravity(Gravity.CENTER_HORIZONTAL);pad(outer,16,8,16,30);
   receiptView=scroller(outer);root.addView(receiptView,new LinearLayout.LayoutParams(-1,0,1));
   int width=Math.max(1,Math.min(dp(520),SafeArea.contentWidth(this)-dp(32)));
@@ -797,7 +863,7 @@ public class MainActivity extends Activity {
   outer.addView(paper,new LinearLayout.LayoutParams(width,-2));
   share.setOnClickListener(v->{
    if(receiptShareBusy)return;
-   Movie current=savedById(m.id);if(current==null||!"receipt".equals(stage)||!m.id.equals(receiptId))return;
+   Movie current=receiptMovie(m.id);if(current==null||!"receipt".equals(stage)||!m.id.equals(receiptId))return;
    receiptShareBusy=true;share.setEnabled(false);
    String plain=ReceiptFormat.shareText(current.title,current.date,current.minute,current.location,current.tickets);
    String styled=ReceiptFormat.shareHtml(current.title,current.date,current.minute,current.location,current.tickets);
@@ -812,12 +878,13 @@ public class MainActivity extends Activity {
   });
   share.setTag("receipt-share-button");
   space(outer,16);
-  outer.addView(button("Reprint receipt",false,()->{Movie current=savedById(receiptId);if(current!=null){if(TicketPrinter.motionAllowed(this))printTickets(current,false);else toast("Animations are disabled in Android settings");}}),new LinearLayout.LayoutParams(width,-2));space(outer,8);
-  TextView change=button("Change showtime",true,()->{Movie current=savedById(receiptId);if(current!=null)openSaved(current);});outer.addView(change,new LinearLayout.LayoutParams(width,-2));
+  outer.addView(button("Reprint receipt",false,()->{Movie current=receiptMovie(receiptId);if(current!=null){if(TicketPrinter.motionAllowed(this))printTickets(current,false);else toast("Animations are disabled in Android settings");}}),new LinearLayout.LayoutParams(width,-2));space(outer,8);
+  if(!archived){TextView change=button("Change showtime",true,()->{Movie current=savedById(receiptId);if(current!=null)openSaved(current);});outer.addView(change,new LinearLayout.LayoutParams(width,-2));}
   final ScrollView shown=receiptView;int restore=receiptScroll;shown.post(()->shown.scrollTo(0,restore));
-  requestArtwork(m,false);
+  if(!archived)requestArtwork(m,false);
  }
  private LinearLayout buildReceiptPaper(Movie m,int width){
+  boolean archived=receiptHistory.find(m.id)!=null;
   LinearLayout paper=vertical();paper.setBackground(shape(RECEIPT_PAPER,12,0));paper.setElevation(dp(3));paper.setClipChildren(false);
   LinearLayout body=vertical();pad(body,19,20,19,8);add(paper,body);
 
@@ -833,7 +900,7 @@ public class MainActivity extends Activity {
   String compact=ReceiptFormat.compactMovieInfo(m.rating,m.duration);
   if(!compact.isEmpty()){space(body,5);TextView meta=text(compact,13,RECEIPT_MUTED,true);meta.setIncludeFontPadding(false);add(body,meta);}
   String release=MovieFormat.release(m.release);
-  space(body,5);TextView genreLine=text("Genre: "+(m.genre.trim().isEmpty()?"Finding genre…":ReceiptFormat.value(m.genre)),13,RECEIPT_MUTED,true);genreLine.setIncludeFontPadding(false);add(body,genreLine);
+  space(body,5);TextView genreLine=text("Genre: "+(m.genre.trim().isEmpty()?(archived?"Not available":"Finding genre…"):ReceiptFormat.value(m.genre)),13,RECEIPT_MUTED,true);genreLine.setIncludeFontPadding(false);add(body,genreLine);
   if(!release.isEmpty()){space(body,4);TextView details=text("Released "+release,13,RECEIPT_MUTED,false);details.setIncludeFontPadding(false);add(body,details);}
   space(body,12);receiptRule(body);space(body,12);
 
@@ -858,19 +925,19 @@ public class MainActivity extends Activity {
   receiptPair(body,"Seniors",String.valueOf(m.tickets[2]),false);space(body,14);
 
   receiptRule(body);space(body,13);
-  View barcode=new View(this){final Paint paint=new Paint();@Override protected void onDraw(Canvas canvas){TicketArt.drawBars(canvas,paint,new PrintStrip(m.id,m.tickets).prefix,0,0,getWidth(),getHeight());}};LinearLayout.LayoutParams barcodeParams=new LinearLayout.LayoutParams(Math.min(dp(190),width-dp(50)),dp(34));barcodeParams.gravity=Gravity.CENTER;body.addView(barcode,barcodeParams);space(body,6);TextView footer=text("YOUR HOME CINEMA EXPERIENCE",10,RECEIPT_MUTED,true);footer.setGravity(Gravity.CENTER);add(body,footer);space(body,13);receiptRule(body);space(body,12);
+  View barcode=new View(this){final Paint paint=new Paint();@Override protected void onDraw(Canvas canvas){TicketArt.drawBars(canvas,paint,new PrintStrip(m.receiptIdentity(),m.tickets).prefix,0,0,getWidth(),getHeight());}};LinearLayout.LayoutParams barcodeParams=new LinearLayout.LayoutParams(Math.min(dp(190),width-dp(50)),dp(34));barcodeParams.gravity=Gravity.CENTER;body.addView(barcode,barcodeParams);space(body,6);TextView footer=text("YOUR HOME CINEMA EXPERIENCE",10,RECEIPT_MUTED,true);footer.setGravity(Gravity.CENTER);add(body,footer);space(body,13);receiptRule(body);space(body,12);
 
   TextView about=text("ABOUT THE MOVIE",12,RECEIPT_WINE,true);about.setLetterSpacing(.08f);add(body,about);space(body,5);
   boolean hasDescription=MovieDetails.hasDescription(m.description);
   TextView description=text(hasDescription?m.description.trim():(metadataRunning(m)?"Finding movie description…":"Description not available yet."),15,hasDescription?RECEIPT_INK:RECEIPT_MUTED,false);description.setLineSpacing(dp(3),1);add(body,description);
-  if(!hasDescription){
+  if(!hasDescription&&!archived){
    TextView enter=text("Add description",14,RECEIPT_WINE,true);pad(enter,0,10,0,10);enter.setOnClickListener(v->promptDescription(m,false));add(body,enter);
   }
   if(Importer.detailsOf(m).needsMore()){
    boolean searching=metadataRunning(m);
    TextView rest=text(searching?"Finding movie details…":"Some movie details are unavailable.",13,RECEIPT_MUTED,false);
    pad(rest,0,10,0,5);add(body,rest);
-   if(!searching){TextView retry=text("Retry movie details",14,RECEIPT_WINE,true);pad(retry,0,8,0,8);retry.setOnClickListener(v->requestMetadata(m,true));add(body,retry);}
+   if(!searching&&!archived){TextView retry=text("Retry movie details",14,RECEIPT_WINE,true);pad(retry,0,8,0,8);retry.setOnClickListener(v->requestMetadata(m,true));add(body,retry);}
   }
   space(body,12);
   // A physical receipt-inspired scalloped edge, created at the actual width.
@@ -913,7 +980,7 @@ public class MainActivity extends Activity {
   box.addView(rule,new LinearLayout.LayoutParams(-1,dp(2)));
  }
  private void refreshReceipt(String movieId){
-  if(!"receipt".equals(stage)||!receiptId.equals(movieId))return;Movie current=savedById(receiptId);
+  if(!"receipt".equals(stage)||!receiptId.equals(movieId))return;Movie current=receiptMovie(receiptId);
   if(current==null){home();return;}
   receiptScroll=receiptView==null?receiptScroll:receiptView.getScrollY();renderReceipt(current);
  }
@@ -1825,7 +1892,7 @@ public class MainActivity extends Activity {
   if(existing!=null){
    if(!draft.id.equals(existing.id)){Importer.fillDetails(draft,Importer.detailsOf(existing));if(draft.poster.isEmpty()||manualPoster(existing)){draft.poster=existing.poster;draft.posterOrigin=existing.posterOrigin;draft.posterPolicy=existing.posterPolicy;}}
    draft.id=existing.id;draft.reminderSound=existing.reminderSound;draft.reminderLoop=existing.reminderLoop;movies.set(movies.indexOf(existing),draft);}else movies.add(0,draft);
-  Movie saved=draft;metadataFollowId=saved.id;persist();MovieReminders.dismiss(this,saved.id);MovieReminders.schedule(this,saved);
+  Movie saved=draft;receiptHistory.record(saved,System.currentTimeMillis());metadataFollowId=saved.id;persist();MovieReminders.dismiss(this,saved.id);MovieReminders.schedule(this,saved);
   {
    View previous=root;
    openReceipt(saved);

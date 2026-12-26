@@ -99,6 +99,16 @@ public final class V32Instrumentation extends Instrumentation {
    }
    check(originalSaved!=null&&originalSaved.getInt("minute")==originalMinute,"original screening time preserved");
    check(additional!=null&&additional.getInt("minute")==1277,"second screening has independent ID and time");
+   JSONArray history=new JSONArray(context.getSharedPreferences("marquee",0).getString("receiptHistory","[]"));
+   check(history.length()==121,"purchase creates exactly one archived receipt; reprint and preview do not duplicate history");
+   JSONObject last=history.getJSONObject(history.length()-1);check(last.getJSONObject("movie").getInt("minute")==1277&&last.getLong("issuedAt")>0,"new archive records original purchased showtime and issue date");
+   main(()->{try{invoke(activity,"home",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
+   clickDescription("Movies");idle();check(((ListView)field(activity,"homeListView")).getCount()==120,"two screenings of same movie appear once in collection");
+   clickDescription("Receipts");idle();check(((ListView)field(activity,"homeListView")).getCount()==121,"receipt history keeps both screenings");
+   clickDescription("View receipt for Fixture 0");idle();check(stage().equals("receipt")&&find((View)field(activity,"root"),"Reprint receipt",false)!=null,"archived receipt can be opened and reprinted");
+   check(find((View)field(activity,"root"),"Change showtime",false)==null,"archive is read-only, separate from screening editor");
+   sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();clickDescription("Showtimes");idle();
+
    // Exercise Android's actual JSONObject catalog parser with a movie-only
    // payload containing the correct film and an unrelated media result.
    ClassLoader catalogLoader=activity.getClassLoader();
@@ -141,11 +151,12 @@ public final class V32Instrumentation extends Instrumentation {
    ticket.recycle();
    Class<?> backup=loader.loadClass("com.jayflyhigh.marquee.home.BackupArchive");
    ByteArrayOutputStream bytes=new ByteArrayOutputStream();SharedPreferences prefs=context.getSharedPreferences("marquee",0);
-   Method export=backup.getDeclaredMethod("exportTo",Context.class,OutputStream.class,String.class,String.class,String.class);export.setAccessible(true);
-   export.invoke(null,context,bytes,films.toString(),prefs.getString("genres","[]"),prefs.getString("locations","[]"));
+   Method export=backup.getDeclaredMethod("exportTo",Context.class,OutputStream.class,String.class,String.class,String.class,String.class);export.setAccessible(true);
+   export.invoke(null,context,bytes,films.toString(),prefs.getString("genres","[]"),prefs.getString("locations","[]"),prefs.getString("receiptHistory","[]"));
    Method read=backup.getDeclaredMethod("read",Context.class,InputStream.class);read.setAccessible(true);
    Object restored=read.invoke(null,context,new ByteArrayInputStream(bytes.toByteArray()));
    check(((List<?>)field(restored,"movies")).size()==121,"backup restores all screenings");
+   check(((List<?>)field(restored,"receipts")).size()==121,"backup restores archived receipts");
    // With permission revoked, a due notification must not be marked delivered.
    if(Build.VERSION.SDK_INT>=33&&context.checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED){
     JSONObject first=films.getJSONObject(0);String id=first.getString("id");long due=System.currentTimeMillis()-60000;
@@ -409,7 +420,9 @@ public final class V32Instrumentation extends Instrumentation {
   clickDescription("Movies");idle();
   check(field(activity,"homeListView") instanceof ListView,"Movies uses compact portrait list");
   check(((ListView)field(activity,"homeListView")).getCount()==120,"all saved movies remain accessible");
-  clickDescription("Receipts");idle();check(((ListView)field(activity,"homeListView")).getCount()==120,"all saved receipts remain accessible");
+  check(((ListView)field(activity,"homeListView")).getChildAt(0).getClass().getSimpleName().equals("CollectionRow"),"Movies rows show movie library information");
+  clickDescription("Receipts");idle();check(((ListView)field(activity,"homeListView")).getCount()==120,"all old saved receipts remain accessible");
+  check(((ListView)field(activity,"homeListView")).getChildAt(0).getClass().getSimpleName().equals("ReceiptHistoryRow"),"Receipts use a separate receipt history layout");
   clickDescription("Showtimes");idle();check("Drama".equals(field(activity,"activeGenre")),"tabs retain the genre filter");
  }
  private void posterGestures(){
