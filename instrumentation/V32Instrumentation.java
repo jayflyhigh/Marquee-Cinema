@@ -59,6 +59,15 @@ public final class V32Instrumentation extends Instrumentation {
    check(hour!=null&&minute!=null,"manual time fields visible");setText(hour,"9");setText(minute,"17");clickAccessible("PM");clickAccessible("Confirm");idle();
    check(stage().equals("tickets"),"custom time continues to tickets");check(((Integer)field(activity,"selectedMinute"))==1277,"exact custom time retained");
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();check(stage().equals("showtimes")&&((Integer)field(activity,"selectedMinute"))==1277,"Back retains custom time");
+   // Movie information can arrive while the user is choosing a showtime.
+   main(()->{try{
+    Object grid=field(activity,"timeContent"), date=field(activity,"day"), location=field(activity,"location");
+    invoke(activity,"renderMetadataHeader",new Class<?>[0]);
+    check(grid==field(activity,"timeContent"),"incremental details preserve the time grid");
+    check(date.equals(field(activity,"day"))&&location.equals(field(activity,"location"))&&((Integer)field(activity,"selectedMinute"))==1277,"late details preserve selected date, room and time");
+    invoke(activity,"renderMovieHeader",new Class<?>[0]);
+    check(grid==field(activity,"timeContent"),"poster arrival preserves the time grid");
+   }catch(Exception e){throw new RuntimeException(e);}});idle();
    // Start a genuine fresh import of the same movie, with a different screening ID.
    JSONObject original=movies().getJSONObject(0);
    String originalId=original.getString("id");

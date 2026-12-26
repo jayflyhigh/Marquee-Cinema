@@ -10,6 +10,7 @@ import java.io.*;
 import java.net.*;
 import java.util.*;
 import java.util.regex.*;
+import java.util.function.Consumer;
 
 public class Importer {
  private final Context context;
@@ -25,7 +26,7 @@ public class Importer {
  private static boolean goodUrl(String s){return NetworkSafety.syntax(s);}
  private static Document get(String url)throws IOException{return safeDocument(url,UA,3500000);}
  private static final Map<String,CachedDocument> DOCUMENT_CACHE=new LinkedHashMap<String,CachedDocument>(8,.75f,true){
-  @Override protected boolean removeEldestEntry(Map.Entry<String,CachedDocument> eldest){return size()>6;}
+  @Override protected boolean removeEldestEntry(Map.Entry<String,CachedDocument> eldest){return size()>16;}
  };
  private static final class CachedDocument{
   final Document document;final long expires;
@@ -45,11 +46,11 @@ public class Importer {
     if(shared.release.isEmpty())shared.release=ShareImport.year(url,"");
    }
    NetworkSafety.check(url);
-   org.jsoup.Connection.Response response=Jsoup.connect(url).userAgent(ua).header("Accept-Language","en-US,en;q=0.9").timeout(6500).maxBodySize(limit).followRedirects(false).ignoreHttpErrors(true).execute();
+   org.jsoup.Connection.Response response=Jsoup.connect(url).userAgent(ua).header("Accept-Language","en-US,en;q=0.9").timeout(5000).maxBodySize(limit).followRedirects(false).ignoreHttpErrors(true).execute();
    if(response.statusCode()>=300&&response.statusCode()<400){String next=response.header("Location");if(next==null)throw new IOException("Missing redirect");url=new URL(new URL(url),next).toString();continue;}
    if(response.statusCode()<200||response.statusCode()>=300)throw new IOException("HTTP "+response.statusCode());
    byte[] bytes=response.bodyAsBytes();if(bytes.length>=limit)throw new IOException("Page exceeds size limit");
-   Document document=response.parse();if(bytes.length<=750000){synchronized(DOCUMENT_CACHE){DOCUMENT_CACHE.put(key,new CachedDocument(document.clone()));}}return document;
+   Document document=response.parse();if(bytes.length<=1500000){synchronized(DOCUMENT_CACHE){DOCUMENT_CACHE.put(key,new CachedDocument(document.clone()));}}return document;
   }throw new IOException("Too many redirects");
  }
  private static String meta(Document d,String key){Element e=d.selectFirst("meta[property='"+key+"'],meta[name='"+key+"'],meta[itemprop='"+key+"']");return e==null?"":e.attr("content").trim();}
@@ -83,8 +84,8 @@ public class Importer {
   List<JSONObject> candidates=!matching.isEmpty()?matching:(!verify&&nodes.size()==1||m.title.isEmpty()&&nodes.size()==1?nodes:Collections.emptyList());
   for(JSONObject j:candidates){String name=MovieTitle.clean(str(j,"name"),d.location(),site);if(name.isEmpty())continue;
    String originalTitle=m.title,originalRelease=m.release;String actualDate=str(j,"datePublished");
-   if(verify&&!PosterSearch.matchingYear(originalTitle,originalRelease,actualDate))continue;
    if(actualDate.isEmpty())actualDate=MovieTitle.year(str(j,"name"),d.location(),site);
+   if(verify&&!PosterSearch.matchingYear(originalTitle,originalRelease,actualDate))continue;
    String host="";try{host=new URL(d.location()).getHost();}catch(Exception ignored){}
    if(!host.contains("google.")&&!host.endsWith("wikipedia.org")&&
       (CoverSearch.movieAliasMatches(originalTitle,name)||(!verify&&originalTitle.isEmpty()))&&PosterSearch.matchingYear(originalTitle,originalRelease,actualDate)){
@@ -155,7 +156,112 @@ public class Importer {
   draft.release=sharedYear(link,raw);
   return draft;
  }
+ private static boolean exactHint(String hint,String title,String year){
+  String plain=ShareImport.lookupTitle(hint);
+  return PosterSearch.catalogTitleEquals(hint,title)||PosterSearch.catalogTitleEquals(plain,title)
+    ||PosterSearch.catalogTitleEquals(plain,title+" "+year)||PosterSearch.catalogTitleEquals("The "+plain,title)
+    ||CoverSearch.movieAliasMatches(plain,title);
+ }
+ private static final Map<String,CachedIdentity> IDENTITY_CACHE=new LinkedHashMap<String,CachedIdentity>(32,.75f,true){
+  @Override protected boolean removeEldestEntry(Map.Entry<String,CachedIdentity> eldest){return size()>32;}
+ };
+ private static final class CachedIdentity{
+  final String json,poster;final long expires;
+  CachedIdentity(Movie movie){json=movie.json().toString();poster=movie.panelPoster;expires=System.currentTimeMillis()+300000;}
+  Movie restore(Movie local)throws Exception{
+   Movie movie=new Movie(new JSONObject(json));movie.id=local.id;movie.link=local.link;movie.panelPoster=poster;movie.searchOrigin=true;return movie;
+  }
+ }
+ private static final class IdentityResult {
+  final Movie movie;final int strength;
+  IdentityResult(Movie movie,int strength){this.movie=movie;this.strength=strength;}
+ }
+ private IdentityResult searchPageIdentity(String raw,String url,String hint)throws Exception{
+  Movie m=sharedDraft(raw);m.title=hint;
+  Document page=safeDocument(url,UA,3500000,m);
+  String canonical=ShareImport.selectedTitle(page,m.release);
+  if(!canonical.isEmpty()){
+   m.title=canonical;
+   MovieDetails d=GoogleMetadata.parse(page,canonical,m.release);
+   if(ShareImport.compatibleRelease(hint,canonical,d.release)){
+    fillDetails(m,d);return new IdentityResult(m,3);
+   }
+   return null;
+  }
+  boolean verified=google(page,m,new URLs());
+  if(verified&&ShareImport.compatibleRelease(hint,m.title,m.release))return new IdentityResult(m,exactHint(hint,m.title,m.release)?2:1);
+  String[] record=ShareImport.filmResult(page,hint,m.release);
+  return record==null?null:new IdentityResult(fromFilm(new ShareImport.Film(record[0],record[1],record[2]),raw),exactHint(hint,record[0],record[1])?2:1);
+ }
+ private TmdbPosters.Match catalogMatch(String title,String release)throws Exception{
+  Document results=publicImageResults(TmdbPosters.searchUrl(title));
+  TmdbPosters.Match match=TmdbPosters.searchMatch(results,title,release);
+  String shorter=PosterSearch.cleanTitle(title).replaceFirst("\\s+(?:19|20)\\d{2}$","");
+  if(match==null&&!shorter.equals(PosterSearch.cleanTitle(title)))
+   match=TmdbPosters.searchMatch(publicImageResults(TmdbPosters.searchUrl(shorter)),title,release);
+  return match;
+ }
+ private Movie searchCatalogIdentity(String raw,String hint,String release)throws Exception{
+  Document catalog=publicImageResults(TmdbPosters.searchUrl(ShareImport.catalogQuery(hint)));
+  List<TmdbPosters.Match> records=TmdbPosters.searchCandidates(catalog);
+  List<ShareImport.Film> choices=new ArrayList<>();
+  for(TmdbPosters.Match record:records)if(!record.year.isEmpty())
+   choices.add(new ShareImport.Film(record.title,record.year,record.url));
+  ShareImport.Film found=ShareImport.matchFilm(choices,hint,release);
+  if(found==null)return null;
+  for(TmdbPosters.Match record:records)if(record.url.equals(found.id)){
+   Movie m=sharedDraft(raw);m.title=record.title;m.release=record.year;
+   fillDetails(m,new MovieDetails(record.overview,"","","",record.year));
+   // The card is already bound to the canonical title, year and TMDB ID.
+   if(!record.posters.isEmpty())m.panelPoster=record.posters.get(0).url;
+   return m;
+  }
+  return null;
+ }
  public Movie run(String raw){
+  Movie local=sharedDraft(raw);
+  String hint=ShareImport.fallback(local.link,raw);
+  // Direct movie pages remain authoritative. Search queries have no such
+  // identity, so run the independent catalog and Google requests together.
+  if(!local.searchOrigin||hint.isEmpty()||ShareImport.searchQuery(local.link).isEmpty())return sequentialImport(raw);
+  final String year=local.release, target=ShareImport.target(local.link);
+  String cacheKey=ShareImport.searchQuery(local.link).toLowerCase(Locale.ROOT).trim()+"|"+year;
+  synchronized(IDENTITY_CACHE){
+   CachedIdentity cached=IDENTITY_CACHE.get(cacheKey);
+   if(cached!=null&&cached.expires>System.currentTimeMillis())try{return cached.restore(local);}catch(Exception ignored){}
+  }
+  List<ParallelLookup.Source<IdentityResult>> sources=new ArrayList<>();
+  sources.add(publish->{
+   ShareImport.Film found=findFilm(hint,year);
+   if(found!=null)publish.accept(new IdentityResult(fromFilm(found,raw),exactHint(hint,found.title,found.year)?2:1));
+  });
+  sources.add(publish->{
+   Movie found=searchCatalogIdentity(raw,hint,year);
+   if(found!=null)publish.accept(new IdentityResult(found,exactHint(hint,found.title,found.release)?2:1));
+  });
+  sources.add(publish->{
+   publish.accept(searchPageIdentity(raw,target,hint));
+  });
+  if(!MovieTitle.host(target).matches("(?:.*\\.)?google\\.[a-z.]+"))sources.add(publish->publish.accept(searchPageIdentity(raw,GoogleMetadata.searchUrl(ShareImport.lookupTitle(hint),year),hint)));
+  final IdentityResult[] best={null};final boolean[] conflict={false};
+  ParallelLookup.collect(sources,6500,1200,result->{
+   if(result.movie.title.isEmpty())return false;
+   if(best[0]==null||result.strength>best[0].strength){best[0]=result;conflict[0]=false;}
+   else if(PosterSearch.catalogTitleEquals(best[0].movie.title,result.movie.title)&&
+      PosterSearch.matchingYear(result.movie.title,best[0].movie.release,result.movie.release)){
+    fillDetails(best[0].movie,detailsOf(result.movie));
+    if(best[0].movie.imdbUrl.isEmpty())best[0].movie.imdbUrl=result.movie.imdbUrl;
+    if(best[0].movie.panelPoster.isEmpty())best[0].movie.panelPoster=result.movie.panelPoster;
+   }else if(best[0].strength==result.strength)conflict[0]=true;
+   return result.strength>=2;
+  });
+  if(best[0]==null||conflict[0])return local;
+  Movie result=best[0].movie;
+  if(!PosterSearch.releaseYear(result.title,result.release).isEmpty())
+   synchronized(IDENTITY_CACHE){IDENTITY_CACHE.put(cacheKey,new CachedIdentity(result));}
+  return result;
+ }
+ private Movie sequentialImport(String raw){
   String link=findUrl(raw);Movie m=sharedDraft(raw);
   if(m.searchOrigin)m.title=ShareImport.fallback(link,raw);
   URLs imgs=new URLs();Document d=null;String resolved=link;
@@ -274,84 +380,77 @@ public class Importer {
  }
  /** Prefer exact film-page primary artwork; only after checking both image
   * search providers consider a title-related fallback image. */
- public PosterResult findPoster(String title,String release,String id,String sharedLink){
+ public PosterResult findPoster(String title,String release,String id,String sharedLink,String knownImdb){
   if(Thread.currentThread().isInterrupted()||title==null||title.trim().isEmpty())return NO_POSTER;
   String name=id+"_poster_v20_"+UUID.randomUUID();
-  long primaryDeadline=System.currentTimeMillis()+54000L;
-  // TMDB public HTML cards include title, year, stable movie/TV ID and
-  // actual published poster URLs. Check this fast independent source first.
-  try{
-   long tmDeadline=shortDeadline(primaryDeadline,19000L);
-   if(sharedLink!=null&&sharedLink.contains("themoviedb.org/")&&goodUrl(sharedLink))try{
-    Document direct=publicImageResults(sharedLink);TmdbPosters.Match match=TmdbPosters.directMatch(direct,title,release);
-    PosterResult directResult=downloadPosters(TmdbPosters.detailPosters(direct,match),name,PosterSearch.VERIFIED,tmDeadline,3,false);
-    if(!directResult.path.isEmpty())return directResult;
+  long primaryDeadline=System.currentTimeMillis()+18000L;
+  List<ParallelLookup.Source<PosterResult>> sources=new ArrayList<>();
+  sources.add(publish->{
+   TmdbPosters.Match match=null;Document detail=null;
+   if(sharedLink!=null&&MovieTitle.host(sharedLink).matches("(?:www\\.)?themoviedb\\.org")&&goodUrl(sharedLink))try{
+    detail=publicImageResults(sharedLink);match=TmdbPosters.directMatch(detail,title,release);
    }catch(Exception ignored){}
-   Document results=publicImageResults(TmdbPosters.searchUrl(title));
-   TmdbPosters.Match match=TmdbPosters.searchMatch(results,title,release);
-   // A bare final year may be a user-entered date qualifier. Search the
-   // shorter form only if the full query found no unambiguous catalog entry;
-   // searchMatch still checks the original title and the candidate's year.
-   String shorter=PosterSearch.cleanTitle(title).replaceFirst("\\s+(?:19|20)\\d{2}$","");
-   if(match==null&&!shorter.equals(PosterSearch.cleanTitle(title))&&System.currentTimeMillis()<tmDeadline-6500L)
-    match=TmdbPosters.searchMatch(publicImageResults(TmdbPosters.searchUrl(shorter)),title,release);
-   if(match!=null){
-    if(System.currentTimeMillis()<tmDeadline-7000L)try{
-     PosterResult detail=downloadPosters(TmdbPosters.detailPosters(publicImageResults(match.url),match),name,PosterSearch.VERIFIED,shortDeadline(tmDeadline,8500L),2,false);
-     if(!detail.path.isEmpty())return detail;
-    }catch(Exception ignored){}
-    // Direct search-card 2x thumbnails remain valid even if the detail
-    // page is unavailable. They are tied to the confirmed catalog ID.
-    PosterResult thumb=downloadPosters(match.posters,name,PosterSearch.VERIFIED,tmDeadline,3,false);
-    if(!thumb.path.isEmpty())return thumb;
-   }
-  }catch(Exception ignored){}
-  // The two movie catalogs are preferred to arbitrary search thumbnails.
-  // A matching Rotten Tomatoes search result already contains a primary
-  // poster URL; its film page and photos page offer full-size alternatives.
-  if(System.currentTimeMillis()<primaryDeadline-6000L)try{
-   long rtDeadline=shortDeadline(primaryDeadline,14000L);
+   if(match==null){detail=null;match=catalogMatch(title,release);}
+   if(match==null)return;
+   // The primary card already has verified portrait artwork; no need
+   // to wait for another network request before trying it.
+   PosterResult card=downloadPosters(match.posters,name,PosterSearch.VERIFIED,primaryDeadline,3,false);
+   if(!card.path.isEmpty()){publish.accept(card);return;}
+   if(detail==null)detail=publicImageResults(match.url);
+   publish.accept(downloadPosters(TmdbPosters.detailPosters(detail,match),name,PosterSearch.VERIFIED,primaryDeadline,3,false));
+  });
+  sources.add(publish->{
    Document search=publicImageResults(FilmGallery.rtSearchUrl(title));
-   List<String> matched=FilmGallery.rtLinks(search,title,release);
-   PosterResult result=downloadPosters(FilmGallery.rtSearchPosters(search,title,release),name,PosterSearch.VERIFIED,rtDeadline,2,false);
-   if(!result.path.isEmpty())return result;
-   for(String gallery:matched){
-    if(System.currentTimeMillis()>rtDeadline)break;
-    String detail=gallery.replaceFirst("/pictures$","");
+   PosterResult card=downloadPosters(FilmGallery.rtSearchPosters(search,title,release),name,PosterSearch.VERIFIED,primaryDeadline,2,false);
+   if(!card.path.isEmpty()){publish.accept(card);return;}
+   for(String gallery:FilmGallery.rtLinks(search,title,release)){
+    if(Thread.currentThread().isInterrupted()||System.currentTimeMillis()>primaryDeadline)return;
     try{
-     result=downloadPosters(FilmGallery.rtPagePosters(publicImageResults(detail),title,gallery),name,PosterSearch.VERIFIED,rtDeadline,2,false);
-     if(!result.path.isEmpty())return result;
+     PosterResult found=downloadPosters(FilmGallery.rtPagePosters(publicImageResults(gallery.replaceFirst("/pictures$","")),title,gallery),name,PosterSearch.VERIFIED,primaryDeadline,2,false);
+     if(!found.path.isEmpty()){publish.accept(found);return;}
     }catch(Exception ignored){}
-    if(System.currentTimeMillis()>rtDeadline)break;
-    result=downloadPosters(FilmGallery.rtPagePosters(publicImageResults(gallery),title,gallery),name,PosterSearch.VERIFIED,rtDeadline,2,false);
-    if(!result.path.isEmpty())return result;
+    if(System.currentTimeMillis()>primaryDeadline)break;
+    PosterResult found=downloadPosters(FilmGallery.rtPagePosters(publicImageResults(gallery),title,gallery),name,PosterSearch.VERIFIED,primaryDeadline,2,false);
+    if(!found.path.isEmpty()){publish.accept(found);return;}
    }
-  }catch(Exception ignored){}
-  if(System.currentTimeMillis()<primaryDeadline-6000L)try{
-   long faDeadline=shortDeadline(primaryDeadline,12000L);
+  });
+  sources.add(publish->{
+   LinkedHashSet<String> links=new LinkedHashSet<>();
+   if(knownImdb!=null&&!knownImdb.isEmpty()&&goodUrl(knownImdb))links.add(knownImdb);
+   if(sharedLink!=null&&!MovieTitle.searchLink(sharedLink)&&goodUrl(sharedLink))links.add(sharedLink);
+   for(String link:links){
+    if(Thread.currentThread().isInterrupted())return;
+    try{Movie probe=new Movie();probe.title=title;probe.release=release;URLs imgs=new URLs();
+     structured(get(link),probe,imgs,true);
+     PosterResult found=downloadPosters(imgs.verifiedPosters,name,PosterSearch.VERIFIED,primaryDeadline,3,false);
+     if(!found.path.isEmpty()){publish.accept(found);return;}
+    }catch(Exception ignored){}
+   }
+  });
+  sources.add(publish->{
+   String year=PosterSearch.releaseYear(title,release),slug=URLEncoder.encode(PosterSearch.cleanTitle(title).replace(' ','_'),"UTF-8").replace("+","%20");
+   LinkedHashSet<String> pages=new LinkedHashSet<>();
+   if(sharedLink!=null&&sharedLink.contains("wikipedia.org/wiki/")&&goodUrl(sharedLink))pages.add(sharedLink);
+   if(!year.isEmpty())pages.add("https://en.wikipedia.org/wiki/"+slug+"_("+year+"_film)");
+   pages.add("https://en.wikipedia.org/wiki/"+slug+"_(film)");pages.add("https://en.wikipedia.org/wiki/"+slug);
+   for(String page:pages){
+    if(Thread.currentThread().isInterrupted()||System.currentTimeMillis()>primaryDeadline)return;
+    try{PosterResult found=downloadPosters(PosterSearch.wikipediaCandidates(get(page),title,release),name,PosterSearch.VERIFIED,primaryDeadline,3,false);
+     if(!found.path.isEmpty()){publish.accept(found);return;}
+    }catch(Exception ignored){}
+   }
+  });
+  sources.add(publish->{
    Document search=publicImageResults(FilmGallery.searchUrl(title));
    for(String gallery:FilmGallery.filmAffinityLinks(search,title,release)){
-    if(System.currentTimeMillis()>faDeadline)break;
-    PosterResult result=downloadPosters(FilmGallery.filmAffinityPosters(publicImageResults(gallery),title,release),name,PosterSearch.VERIFIED,faDeadline,3,false);
-    if(!result.path.isEmpty())return result;
+    if(Thread.currentThread().isInterrupted()||System.currentTimeMillis()>primaryDeadline)return;
+    PosterResult found=downloadPosters(FilmGallery.filmAffinityPosters(publicImageResults(gallery),title,release),name,PosterSearch.VERIFIED,primaryDeadline,3,false);
+    if(!found.path.isEmpty()){publish.accept(found);return;}
    }
-  }catch(Exception ignored){}
-  String year=PosterSearch.releaseYear(title,release),clean=PosterSearch.cleanTitle(title);
-  LinkedHashSet<String> wikiPages=new LinkedHashSet<>();
-  if(sharedLink!=null&&sharedLink.contains("wikipedia.org/wiki/")&&goodUrl(sharedLink))wikiPages.add(sharedLink);
-  try{String slug=URLEncoder.encode(clean.replace(' ','_'),"UTF-8").replace("+","%20");
-   if(!year.isEmpty())wikiPages.add("https://en.wikipedia.org/wiki/"+slug+"_("+year+"_film)");
-   wikiPages.add("https://en.wikipedia.org/wiki/"+slug+"_(film)");wikiPages.add("https://en.wikipedia.org/wiki/"+slug);
-  }catch(Exception ignored){}
-  if(sharedLink!=null&&!MovieTitle.searchLink(sharedLink)&&goodUrl(sharedLink)&&System.currentTimeMillis()<primaryDeadline-2500L)try{
-   Movie probe=new Movie();probe.title=title;probe.release=release;URLs imgs=new URLs();structured(get(sharedLink),probe,imgs,true);PosterResult result=downloadPosters(imgs.verifiedPosters,name,PosterSearch.VERIFIED,primaryDeadline,3,false);if(!result.path.isEmpty())return result;
-  }catch(Exception ignored){}
-  for(String page:wikiPages){
-   if(Thread.currentThread().isInterrupted()||System.currentTimeMillis()>primaryDeadline)break;
-   try{Document d=get(page);List<PosterSearch.Candidate> found=PosterSearch.wikipediaCandidates(d,title,release);
-    PosterResult result=downloadPosters(found,name,PosterSearch.VERIFIED,primaryDeadline,3,false);if(!result.path.isEmpty())return result;
-   }catch(Exception ignored){}
-  }
+  });
+  PosterResult[] winner={NO_POSTER};
+  ParallelLookup.collect(sources,18000,result->{if(result.path.isEmpty())return false;winner[0]=result;return true;});
+  if(!winner[0].path.isEmpty()||Thread.currentThread().isInterrupted())return winner[0];
   // Give image search its own budget even if catalog lookups timed out.
   // Try a simpler unquoted query (and then omit the year) before giving up.
   // Search results still need independent movie-title evidence.
@@ -385,65 +484,86 @@ public class Importer {
  /** Every share source gets this same title/year-based enrichment. The
   * initial shared page can seed fields, but cannot exclude missing ratings,
   * runtimes or release dates from the standard public-page lookup. */
- public MovieDetails findMetadata(String title,String release,String sharedLink,String knownImdb,MovieDetails existing){
-  MovieDetails found=existing;String imdb=knownImdb==null?"":knownImdb,wiki="";
-  if(title==null||title.trim().isEmpty()||!found.needsMore())return found;
-  final long deadline=System.currentTimeMillis()+58000L;
-  // Always perform the ordinary Google movie search, not a site-specific
-  // page search. The panel parser binds metadata to the identified movie.
-  try{
+ private MovieDetails imdbMetadata(String url,String title,String release)throws Exception{
+  Movie probe=new Movie();probe.title=title;probe.release=release;
+  if(!structured(get(url),probe,new URLs(),true))return new MovieDetails("","");
+  return detailsOf(probe);
+ }
+ private void wikiMetadata(String title,String release,Consumer<MovieDetails> publish)throws Exception{
+  String slug=URLEncoder.encode(PosterSearch.cleanTitle(title).replace(' ','_'),"UTF-8").replace("+","%20");
+  String year=PosterSearch.releaseYear(title,release);
+  LinkedHashSet<String> pages=new LinkedHashSet<>();
+  if(!year.isEmpty())pages.add("https://en.wikipedia.org/wiki/"+slug+"_("+year+"_film)");
+  pages.add("https://en.wikipedia.org/wiki/"+slug+"_(film)");
+  pages.add("https://en.wikipedia.org/wiki/"+slug);
+  for(String url:pages){
+   if(Thread.currentThread().isInterrupted())return;
+   try{
+    Movie probe=new Movie();probe.title=title;probe.release=release;
+    wiki(get(url),probe,new URLs(),false);
+    MovieDetails data=detailsOf(probe);
+    if(!data.description.isEmpty()||!data.genre.isEmpty()||!data.duration.isEmpty()||MovieDetails.fullRelease(data.release)){publish.accept(data);return;}
+   }catch(Exception ignored){}
+  }
+ }
+ public MovieDetails findMetadata(String title,String release,String sharedLink,String knownImdb,MovieDetails existing,Consumer<MovieDetails> progress){
+  if(title==null||title.trim().isEmpty()||!existing.needsMore())return existing;
+  List<ParallelLookup.Source<MovieDetails>> sources=new ArrayList<>();
+  // Google, TMDB, RT, IMDb and Wikipedia are independent. Every verified
+  // response can fill a gap without waiting for another site's timeout.
+  sources.add(publish->{
    Document search=get(GoogleMetadata.searchUrl(title,release));
    Movie probe=new Movie();probe.title=title;probe.release=release;
-   google(search,probe,new URLs());
-   found=found.fill(detailsOf(probe));
-   if(imdb.isEmpty())imdb=linkTo(search,"imdb.com","/title/tt[0-9]+/?");
-   wiki=linkTo(search,"wikipedia.org","/wiki/[^:]+");
-  }catch(Exception ignored){}
-  // An exact catalog record can populate every requested movie field.
-  if(found.needsMore()&&System.currentTimeMillis()<deadline)try{
-   String yearHint=found.release.isEmpty()?release:found.release;
+   google(search,probe,new URLs());publish.accept(detailsOf(probe));
+   if(knownImdb==null||knownImdb.isEmpty()){
+    String imdb=linkTo(search,"imdb.com","/title/tt[0-9]+/?");
+    if(!imdb.isEmpty())publish.accept(imdbMetadata(imdb,title,release));
+   }
+  });
+  sources.add(publish->{
    TmdbPosters.Match match=null;Document detail=null;
    if(sharedLink!=null&&MovieTitle.host(sharedLink).matches("(?:www\\.)?themoviedb\\.org")&&goodUrl(sharedLink))try{
-    detail=publicImageResults(sharedLink);match=TmdbPosters.directMatch(detail,title,yearHint);
+    detail=publicImageResults(sharedLink);match=TmdbPosters.directMatch(detail,title,release);
    }catch(Exception ignored){}
-   if(match==null){
-    detail=null;match=TmdbPosters.searchMatch(publicImageResults(TmdbPosters.searchUrl(title)),title,yearHint);
-    String shorter=PosterSearch.cleanTitle(title).replaceFirst("\\s+(?:19|20)\\d{2}$","");
-    if(match==null&&!shorter.equals(PosterSearch.cleanTitle(title)))match=TmdbPosters.searchMatch(publicImageResults(TmdbPosters.searchUrl(shorter)),title,yearHint);
+   if(match==null){detail=null;match=catalogMatch(title,release);}
+   if(match!=null&&PosterSearch.matchingYear(title,release,match.year)){
+    publish.accept(new MovieDetails(match.overview,"","","",match.year));
+    if(detail==null)detail=publicImageResults(match.url);
+    publish.accept(TmdbPosters.detailMetadata(detail,match));
    }
-   if(match!=null){
-    MovieDetails card=new MovieDetails(match.overview,"","","",match.year);
-    try{if(detail==null)detail=publicImageResults(match.url);found=found.fill(TmdbPosters.detailMetadata(detail,match));}catch(Exception ignored){}
-    found=found.fill(card);
-    if(imdb.isEmpty()&&detail!=null)imdb=linkTo(detail,"imdb.com","/title/tt[0-9]+/?");
-   }
-  }catch(Exception ignored){}
-  // The RT movie-information section contains actual age classification
-  // (not Tomatometer), runtime, original theatrical release and genre.
-  if(found.needsMore()&&System.currentTimeMillis()<deadline)try{
-   String yearHint=found.release.isEmpty()?release:found.release;
-   List<String> links=FilmGallery.rtLinks(publicImageResults(FilmGallery.rtSearchUrl(title)),title,yearHint);
+  });
+  sources.add(publish->{
+   List<String> links=FilmGallery.rtLinks(publicImageResults(FilmGallery.rtSearchUrl(title)),title,release);
    if(links.size()==1){String url=links.get(0).replaceFirst("/pictures$","");
-    MovieDetails rt=MovieDetails.rottenTomatoes(publicImageResults(url),title,url);
-    if(PosterSearch.matchingYear(title,yearHint,rt.release))found=found.fill(rt);
+    publish.accept(MovieDetails.rottenTomatoes(publicImageResults(url),title,url));
    }
-  }catch(Exception ignored){}
-  if(found.needsMore()&&!imdb.isEmpty()&&System.currentTimeMillis()<deadline)try{
-   Movie probe=new Movie();probe.title=title;probe.release=found.release.isEmpty()?release:found.release;structured(get(imdb),probe,new URLs(),true);
-   found=found.fill(detailsOf(probe));
-  }catch(Exception ignored){}
-  if(found.needsMore()&&System.currentTimeMillis()<deadline){
-   LinkedHashSet<String> links=new LinkedHashSet<>();if(!wiki.isEmpty())links.add(wiki);
-   try{String slug=URLEncoder.encode(PosterSearch.cleanTitle(title).replace(' ','_'),"UTF-8").replace("+","%20");
-    String year=PosterSearch.releaseYear(title,found.release.isEmpty()?release:found.release);
-    if(!year.isEmpty())links.add("https://en.wikipedia.org/wiki/"+slug+"_("+year+"_film)");
-    links.add("https://en.wikipedia.org/wiki/"+slug+"_(film)");links.add("https://en.wikipedia.org/wiki/"+slug);
-   }catch(Exception ignored){}
-   for(String url:links){if(!found.needsMore()||System.currentTimeMillis()>deadline||Thread.currentThread().isInterrupted())break;
-    try{Movie probe=new Movie();probe.title=title;probe.release=found.release.isEmpty()?release:found.release;wiki(get(url),probe,new URLs(),false);found=found.fill(detailsOf(probe));}catch(Exception ignored){}
+  });
+  sources.add(publish->{
+   String url=knownImdb;
+   if(url==null||url.isEmpty()){
+    ShareImport.Film found=findFilm(title,release);
+    if(found==null||!PosterSearch.catalogTitleEquals(title,found.title))return;
+    url="https://www.imdb.com/title/"+found.id+"/";
    }
+   publish.accept(imdbMetadata(url,title,release));
+  });
+  sources.add(publish->wikiMetadata(title,release,publish));
+  if(sharedLink!=null&&goodUrl(sharedLink)&&!MovieTitle.searchLink(sharedLink)&&!sharedLink.equals(knownImdb)
+     &&!MovieTitle.host(sharedLink).matches("(?:www\\.)?themoviedb\\.org")){
+   sources.add(publish->{
+    Document page=get(sharedLink);Movie probe=new Movie();probe.title=title;probe.release=release;
+    if(MovieTitle.host(sharedLink).endsWith("rottentomatoes.com"))publish.accept(MovieDetails.rottenTomatoes(page,title,sharedLink));
+    else if(MovieTitle.host(sharedLink).endsWith("wikipedia.org")){wiki(page,probe,new URLs(),false);publish.accept(detailsOf(probe));}
+    else if(structured(page,probe,new URLs(),true))publish.accept(detailsOf(probe));
+   });
   }
-  return found;
+  MovieDetails[] found={existing};
+  ParallelLookup.collect(sources,14000,result->{
+   MovieDetails next=found[0].fillVerified(result);
+   if(!next.sameAs(found[0])){found[0]=next;progress.accept(next);}
+   return !found[0].needsMore();
+  });
+  return found[0];
  }
  private Document publicImageResults(String url)throws IOException{
   String desktop="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";

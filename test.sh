@@ -81,3 +81,6 @@ java -cp build/tests com.jayflyhigh.marquee.home.PrintStripTest
 # Receipt printer loudness preserves the previous default and bounds the gain.
 javac -d build/tests src/com/jayflyhigh/marquee/home/PrinterVolume.java tests/PrinterVolumeTest.java
 java -cp build/tests com.jayflyhigh.marquee.home.PrinterVolumeTest
+
+javac -d build/tests src/com/jayflyhigh/marquee/home/ParallelLookup.java tests/ParallelLookupTest.java
+java -cp build/tests ParallelLookupTest

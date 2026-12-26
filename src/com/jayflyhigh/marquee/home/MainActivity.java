@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
  private final ExecutorService artPool=Executors.newFixedThreadPool(3);
  
  private final ExecutorService metadataPool=Executors.newFixedThreadPool(2);
- private final MetadataRetry metadataRetry=new MetadataRetry();private boolean foreground=false;private String metadataFollowId="";
+ private final MetadataRetry metadataRetry=new MetadataRetry();private final Map<String,Object> metadataTokens=new HashMap<>();private boolean foreground=false;private String metadataFollowId="";
  private final ArrayDeque<BrowserPosterJob> posterQueue=new ArrayDeque<>();private BrowserPosterJob browserPoster;private WebView posterWeb;
  private final HashSet<String> activeArtwork=new HashSet<>(),attemptedArtwork=new HashSet<>();private final Map<String,Future<?>> lookupJobs=new HashMap<>();
  private WebView artworkView; private boolean artworkPickBusy=false;private final android.os.Handler clockHandler=new android.os.Handler(android.os.Looper.getMainLooper());private long clockMinute=-1;
@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
  private void cancelAbandonedDraft(){
   if(draft==null||savedById(draft.id)!=null)return;String prefix=draft.id+"|";
   Iterator<Map.Entry<String,Future<?>>> iterator=lookupJobs.entrySet().iterator();
-  while(iterator.hasNext()){Map.Entry<String,Future<?>> job=iterator.next();if(job.getKey().startsWith(prefix)){job.getValue().cancel(true);activeArtwork.remove(job.getKey());metadataRetry.cancel(job.getKey());iterator.remove();}}
+  while(iterator.hasNext()){Map.Entry<String,Future<?>> job=iterator.next();if(job.getKey().startsWith(prefix)){job.getValue().cancel(true);activeArtwork.remove(job.getKey());metadataRetry.cancel(job.getKey());metadataTokens.remove(job.getKey());iterator.remove();}}
   posterQueue.removeIf(job->job.id.equals(draft.id));if(browserPoster!=null&&browserPoster.id.equals(draft.id)){activeArtwork.remove(browserPoster.key);browserPoster=null;destroyPosterBrowser();}
  }
  private void clearDraft(){if(prefs!=null)prefs.edit().remove("draftState").remove("pendingImport").apply();}
@@ -899,7 +899,7 @@ public class MainActivity extends Activity {
  private void importMovie(String raw){
   if(importJob!=null)importJob.cancel(true);cancelAbandonedDraft();clearDraft();int token=++importToken;draft=null;returnReceiptId="";prefs.edit().putString("pendingImport",raw).apply();start("import");titleBar("Import movie",()->{importToken++;if(importJob!=null)importJob.cancel(true);home();});
   LinearLayout middle=vertical();middle.setGravity(Gravity.CENTER);pad(middle,24,24,24,24);root.addView(middle,new LinearLayout.LayoutParams(-1,0,1));ProgressBar pb=new ProgressBar(this);pb.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));middle.addView(pb,new LinearLayout.LayoutParams(dp(44),dp(44)));space(middle,24);
-  String guess=Importer.queryTitle(Importer.findUrl(raw),raw);TextView t=text(guess.isEmpty()?"Finding movie information…":guess,25,WHITE,true);t.setGravity(Gravity.CENTER);add(middle,t);space(middle,8);TextView detail=text("Finding movie information and poster.",15,MUTED,false);detail.setGravity(Gravity.CENTER);add(middle,detail);space(middle,22);
+  String guess=Importer.queryTitle(Importer.findUrl(raw),raw);TextView t=text(guess.isEmpty()?"Finding movie information…":guess,25,WHITE,true);t.setGravity(Gravity.CENTER);add(middle,t);space(middle,8);TextView detail=text("Finding the movie and its details…",15,MUTED,false);detail.setGravity(Gravity.CENTER);add(middle,detail);space(middle,22);
   Movie local=Importer.sharedDraft(raw);
   add(middle,button("Enter movie information manually",false,()->{
    importToken++;if(importJob!=null)importJob.cancel(true);initDraft(local);editMovie();
@@ -923,7 +923,14 @@ public class MainActivity extends Activity {
      }
      finishImport(token,result);
     };
-    if(reader!=null&&reader.current())reader.fallback=deliver;else deliver.run();
+    if(reader!=null&&reader.current()){
+     reader.fallback=deliver;
+     // A verified catalog result is ready. Give the rendered Google panel
+     // a short chance to supply its richer result, never its full timeout.
+     if(!result.title.isEmpty())clockHandler.postDelayed(()->{
+      if(token==importToken&&reader!=null&&reader.current())reader.complete(null);
+     },350);
+    }else deliver.run();
    });
   });
   // Only a direct movie caption can bypass a slow page. Never race a query against its result.
@@ -1039,12 +1046,24 @@ public class MainActivity extends Activity {
   String rating=MovieFormat.rating(draft.rating),genres=MovieFormat.genres(draft.genre);if(!rating.isEmpty())list.add(rating);if(!genres.isEmpty())list.add(genres);
   SpannableString line=new SpannableString(String.join("   |   ",list));int pos=line.toString().indexOf("ⓘ");if(pos>=0)line.setSpan(new ForegroundColorSpan(ACCENT),pos,pos+1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);return line;
  }
+ private LinearLayout movieHeader,detailSummary,detailText;
  private boolean missing(){return draft.title.isEmpty()||!MovieDetails.hasDescription(draft.description)||draft.poster.isEmpty()||draft.rating.isEmpty()||draft.duration.isEmpty()||draft.genre.isEmpty();}
  private void showtimes(){
   if(draft==null){home();return;}start("showtimes");requestMetadata(draft,false);
   LinearLayout bar=horizontal();pad(bar,10,4,14,4);bar.addView(iconButton("‹","Back",()->backFromShowtimes()),new LinearLayout.LayoutParams(dp(48),dp(48)));bar.addView(text("Movie showtimes",19,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));TextView edit=text("Edit",15,ACCENT,true);pad(edit,12,12,12,12);edit.setOnClickListener(v->editMovie());bar.addView(edit);add(root,bar);
   LinearLayout content=vertical();showView=scroller(content);root.addView(showView,new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout body=vertical();pad(body,18,8,18,48);add(content,body);
+  movieHeader=vertical();add(body,movieHeader);renderMovieHeader();
+  savedScreening=null;
+  if(!draft.date.isEmpty()&&draft.minute>=0)try{space(body,12);savedScreening=text(savedScreeningLabel(),14,WHITE,true);add(body,savedScreening);}catch(Exception ignored){}
+  space(body,19);add(body,text("Choose a date",20,WHITE,true));space(body,10);dateRail=horizontal();add(body,dateRail);space(body,12);
+  LinearLayout selectors=horizontal();selectors.setGravity(Gravity.TOP);selectors.setBaselineAligned(false);selectors.setClipChildren(false);selectors.setClipToPadding(false);dateBtn=button("Date\n"+selectorDateLabel(day),false,()->changeDate());locBtn=button("Location\n"+(location.isEmpty()?"Choose location":location),false,()->selectLocation());for(TextView selector:new TextView[]{dateBtn,locBtn}){selector.setMinHeight(dp(74));selector.setIncludeFontPadding(true);selector.setSingleLine(false);selector.setMaxLines(Integer.MAX_VALUE);pad(selector,8,12,8,12);}LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(0,-2,1);a.setMargins(0,0,dp(6),0);selectors.addView(dateBtn,a);LinearLayout.LayoutParams b=new LinearLayout.LayoutParams(0,-2,1);b.setMargins(dp(6),0,0,0);selectors.addView(locBtn,b);add(body,selectors);space(body,18);locHeader=text("Showtimes · "+LocationChoices.label(location),20,WHITE,true);add(body,locHeader);space(body,8);
+  timeContent=vertical();timeContent.setClipChildren(false);timeContent.setClipToPadding(false);pad(timeContent,0,0,0,36);add(body,timeContent);refreshTimes(false);
+  final ScrollView view=showView;int y=showScroll;view.post(()->view.scrollTo(0,y));
+ }
+ private void renderMovieHeader(){
+  if(!"showtimes".equals(stage)||movieHeader==null||draft==null)return;
+  LinearLayout body=movieHeader;body.removeAllViews();
   LinearLayout hero=horizontal();hero.setGravity(Gravity.CENTER_VERTICAL);hero.setBackground(shape(PANEL,15,LINE));pad(hero,12,12,12,12);
   FrameLayout moviePoster=art(draft.poster,draft.title);moviePoster.setClipToOutline(true);
   if(moviePoster.getChildCount()>1)((ImageView)moviePoster.getChildAt(moviePoster.getChildCount()-1)).setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -1052,12 +1071,9 @@ public class MainActivity extends Activity {
   moviePoster.setContentDescription("Expand "+draft.title+" poster");moviePoster.setOnClickListener(v->{if(hasImage(draft.poster))PosterViewer.show(this,moviePoster,draft,imageLoader);else openArtworkBrowser("poster");});
   LinearLayout summary=vertical();pad(summary,13,0,0,0);hero.addView(summary,new LinearLayout.LayoutParams(0,-2,1));
   TextView name=text(draft.title.isEmpty()?"Untitled movie":draft.title,23,WHITE,true);name.setLetterSpacing(-.035f);add(summary,name);
-  CharSequence metadata=info();if(metadata.length()>0){space(summary,6);add(summary,text(metadata,13,MUTED,false));}
-  String release=MovieFormat.release(draft.release);if(!release.isEmpty()){space(summary,5);add(summary,text("Released "+release,12,MUTED,false));}
+  detailSummary=vertical();add(summary,detailSummary);
   add(body,hero);space(body,13);
-  if(MovieDetails.hasDescription(draft.description)){TextView desc=text(draft.description,14,MUTED,false);desc.setLineSpacing(dp(3),1);add(body,desc);}
-  else{add(body,text("Looking for the movie description automatically…",14,MUTED,false));space(body,8);add(body,button("Add description",false,()->promptDescription(draft,false)));}
-  if(Importer.detailsOf(draft).needsMore()){space(body,10);add(body,text("Checking for missing movie information automatically.",13,ACCENT,false));}
+  detailText=vertical();add(body,detailText);renderMetadataHeader();
   if(!hasImage(draft.poster)){
    space(body,12);
    if(artworkPending(draft,"poster"))add(body,text("Finding movie poster…",13,ACCENT,false));
@@ -1065,12 +1081,15 @@ public class MainActivity extends Activity {
    space(body,8);add(body,button("Find poster online",false,()->openArtworkBrowser("poster")));
   }
   if(!draft.link.isEmpty()){space(body,9);TextView link=text("Open Google search ↗",14,ACCENT,true);link.setOnClickListener(v->openLink(draft.link));add(body,link);}
-  savedScreening=null;
-  if(!draft.date.isEmpty()&&draft.minute>=0)try{space(body,12);savedScreening=text(savedScreeningLabel(),14,WHITE,true);add(body,savedScreening);}catch(Exception ignored){}
-  space(body,19);add(body,text("Choose a date",20,WHITE,true));space(body,10);dateRail=horizontal();add(body,dateRail);space(body,12);
-  LinearLayout selectors=horizontal();selectors.setGravity(Gravity.TOP);selectors.setBaselineAligned(false);selectors.setClipChildren(false);selectors.setClipToPadding(false);dateBtn=button("Date\n"+selectorDateLabel(day),false,()->changeDate());locBtn=button("Location\n"+(location.isEmpty()?"Choose location":location),false,()->selectLocation());for(TextView selector:new TextView[]{dateBtn,locBtn}){selector.setMinHeight(dp(74));selector.setIncludeFontPadding(true);selector.setSingleLine(false);selector.setMaxLines(Integer.MAX_VALUE);pad(selector,8,12,8,12);}LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(0,-2,1);a.setMargins(0,0,dp(6),0);selectors.addView(dateBtn,a);LinearLayout.LayoutParams b=new LinearLayout.LayoutParams(0,-2,1);b.setMargins(dp(6),0,0,0);selectors.addView(locBtn,b);add(body,selectors);space(body,18);locHeader=text("Showtimes · "+LocationChoices.label(location),20,WHITE,true);add(body,locHeader);space(body,8);
-  timeContent=vertical();timeContent.setClipChildren(false);timeContent.setClipToPadding(false);pad(timeContent,0,0,0,36);add(body,timeContent);refreshTimes(false);
-  final ScrollView view=showView;int y=showScroll;view.post(()->view.scrollTo(0,y));
+ }
+ private void renderMetadataHeader(){
+  if(!"showtimes".equals(stage)||draft==null||detailSummary==null||detailText==null)return;
+  detailSummary.removeAllViews();detailText.removeAllViews();
+  CharSequence metadata=info();if(metadata.length()>0){space(detailSummary,6);add(detailSummary,text(metadata,13,MUTED,false));}
+  String release=MovieFormat.release(draft.release);if(!release.isEmpty()){space(detailSummary,5);add(detailSummary,text("Released "+release,12,MUTED,false));}
+  if(MovieDetails.hasDescription(draft.description)){TextView desc=text(draft.description,14,MUTED,false);desc.setLineSpacing(dp(3),1);add(detailText,desc);}
+  else{add(detailText,text("Finding movie description…",14,MUTED,false));space(detailText,8);add(detailText,button("Add description",false,()->promptDescription(draft,false)));}
+  if(Importer.detailsOf(draft).needsMore()){space(detailText,8);add(detailText,text("Updating movie details…",13,ACCENT,false));}
  }
  private void renderDateRail(){
   dateRail.removeAllViews();LocalDate today=LocalDate.now();LocalDate start=day.isAfter(today.plusDays(3))?day:today;if(start.isAfter(today.plusDays(727)))start=today.plusDays(727);
@@ -1219,42 +1238,58 @@ public class MainActivity extends Activity {
  private boolean hasImage(String file){return file!=null&&!file.isEmpty()&&new File(file).isFile();}
  private String artworkKey(Movie movie,String kind){return movie.id+"|"+movie.title+"|"+PosterSearch.releaseYear(movie.title,movie.release)+"|"+kind;}
  private boolean artworkPending(Movie movie,String kind){return movie!=null&&activeArtwork.contains(artworkKey(movie,kind));}
- private String metadataKey(Movie m){return m.id+"|"+m.title+"|"+m.release;}
+ private String metadataKey(Movie m){return m.id+"|"+m.title+"|"+PosterSearch.releaseYear(m.title,m.release);}
  private boolean metadataPending(Movie m){return m!=null&&Importer.detailsOf(m).needsMore()&&!m.title.trim().isEmpty();}
+ private boolean metadataCurrent(Movie movie,String id,String title,String release,String link){
+  if(movie==null||!movie.id.equals(id)||!movie.title.equals(title)||!movie.link.equals(link))return false;
+  String oldYear=PosterSearch.releaseYear(title,release),year=PosterSearch.releaseYear(title,movie.release);
+  return oldYear.isEmpty()||oldYear.equals(year);
+ }
  private void requestMetadata(Movie movie,boolean force){
   if(!foreground||movie==null||movie.title.trim().isEmpty()||movie.id.isEmpty())return;
   MovieDetails existing=Importer.detailsOf(movie);
   if(!existing.needsMore())return;
+  String prefix=movie.id+"|"+movie.title+"|";
+  for(String active:metadataTokens.keySet())if(active.startsWith(prefix))return;
   String key=metadataKey(movie);if(!metadataRetry.begin(key,android.os.SystemClock.elapsedRealtime()))return;
   String id=movie.id,title=movie.title,release=movie.release,link=movie.link,imdb=movie.imdbUrl;
+  Object token=new Object();metadataTokens.put(key,token);
+  boolean[] changed={false}; // read/written only on the UI thread
   lookupJobs.put(key,metadataPool.submit(()->{
-   MovieDetails details;
-   try{details=new Importer(this).findMetadata(title,release,link,imdb,existing);}catch(Exception ignored){details=new MovieDetails("","");}
+   MovieDetails details=existing;
+   try{details=new Importer(this).findMetadata(title,release,link,imdb,existing,partial->runOnUiThread(()->
+    acceptMetadata(key,token,id,title,release,link,partial,false,changed)));}catch(Exception ignored){}
    final MovieDetails result=details;
-   runOnUiThread(()->{
-    lookupJobs.remove(key);
-    if(isFinishing()||isDestroyed())return;
-    Movie saved=savedById(id),updated=null;
-    boolean savedChanged=false,progress=false,draftMatched=false;
-    if(saved!=null&&metadataKey(saved).equals(key)){
-     savedChanged=applyMetadata(saved,result);progress=savedChanged;updated=saved;
-     if(savedChanged){for(String g:splitGenres(saved.genre))addUnique(genres,g);sortGenres();persist();}
-    }
-    if(draft!=null&&metadataKey(draft).equals(key)){
-     boolean changed=applyMetadata(draft,result);progress=progress||changed;updated=draft;draftMatched=true;
-    }
-    String nextKey=updated==null?key:metadataKey(updated);
-    // Advance the gate before rebuilding a receipt/showtimes view. A
-    // partial success is retried promptly, while repeated misses back off.
-    metadataRetry.finish(key,nextKey,updated!=null&&Importer.detailsOf(updated).needsMore(),progress,android.os.SystemClock.elapsedRealtime());
-    if(saved!=null&&saved.id.equals(id)&&(savedChanged||updated==saved))requestArtwork(saved,false);
-    if(draftMatched){requestArtwork(draft,false);if("showtimes".equals(stage)){rememberScroll();showtimes();}}
-    if("receipt".equals(stage))refreshReceipt(id);
-    else if("home".equals(stage)&&savedChanged)home();
-   });
+   runOnUiThread(()->acceptMetadata(key,token,id,title,release,link,result,true,changed));
   }));
  }
- private boolean applyMetadata(Movie m,MovieDetails result){return Importer.fillDetails(m,result);}
+ private void acceptMetadata(String key,Object token,String id,String title,String release,String link,MovieDetails result,boolean finished,boolean[] progress){
+  if(isFinishing()||isDestroyed()||metadataTokens.get(key)!=token||!metadataRetry.active(key))return;
+  Movie saved=savedById(id),updated=null;
+  boolean savedChanged=false,draftChanged=false,genreChanged=false;
+  if(metadataCurrent(saved,id,title,release,link)){
+   String oldGenre=saved.genre;savedChanged=applyMetadata(saved,result);genreChanged=!oldGenre.equals(saved.genre);updated=saved;
+   if(savedChanged){for(String g:splitGenres(saved.genre))addUnique(genres,g);sortGenres();persist();}
+  }
+  if(metadataCurrent(draft,id,title,release,link)){
+   draftChanged=applyMetadata(draft,result);updated=draft;
+   if(draftChanged)persistDraft();
+  }
+  progress[0]|=savedChanged||draftChanged;
+  if(finished){
+   metadataTokens.remove(key);lookupJobs.remove(key);
+   String nextKey=updated==null?key:metadataKey(updated);
+   metadataRetry.finish(key,nextKey,updated!=null&&Importer.detailsOf(updated).needsMore(),progress[0],android.os.SystemClock.elapsedRealtime());
+  }
+  if(savedChanged)requestArtwork(saved,false);
+  if(draftChanged){requestArtwork(draft,false);renderMetadataHeader();}
+  if("receipt".equals(stage)&&savedChanged)refreshReceipt(id);
+  else if("home".equals(stage)&&savedChanged){if(genreChanged)home();else refreshHomeRows();}
+ }
+ private boolean applyMetadata(Movie m,MovieDetails result){
+  MovieDetails existing=Importer.detailsOf(m);
+  return Importer.fillDetails(m,existing.fillVerified(result));
+ }
  private void promptDescription(Movie movie,boolean saveAfter){
   if(movie==null)return;
   String key=movie.id+"|"+movie.title;boolean isDraft=movie==draft;
@@ -1362,13 +1397,13 @@ public class MainActivity extends Activity {
   if(activeArtwork.contains(key)||(!explicit&&activeArtwork.size()>=12)||(!retry&&!explicit&&attemptedArtwork.contains(attemptKey)))return;
   activeArtwork.add(key);attemptedArtwork.add(attemptKey);
   BrowserPosterJob job=new BrowserPosterJob(movie.id,movie.title,movie.release,movie.poster,key,explicit);
-  String link=movie.link;
+  String link=movie.link,knownImdb=movie.imdbUrl;
   String panelPoster=explicit?"":movie.panelPoster;movie.panelPoster="";
   lookupJobs.put(job.key,artPool.submit(()->{
    Importer.PosterResult found;try{
     Importer loader=new Importer(this);
     String path=panelPoster.isEmpty()?"":loader.saveAutoImage(panelPoster,"https://www.google.com/",job.id+"_panel",ArtworkSearch.Kind.POSTER);
-    found=path.isEmpty()?loader.findPoster(job.title,job.release,job.id,link):new Importer.PosterResult(path,PosterSearch.LIKELY_OFFICIAL);
+    found=path.isEmpty()?loader.findPoster(job.title,job.release,job.id,link,knownImdb):new Importer.PosterResult(path,PosterSearch.LIKELY_OFFICIAL);
    }catch(Exception e){found=new Importer.PosterResult("",0);}
    final Importer.PosterResult result=found;
    runOnUiThread(()->{
@@ -1386,7 +1421,7 @@ public class MainActivity extends Activity {
   for(Movie saved:movies)if(saved.id.equals(job.id)&&saved.title.equals(job.title)&&PosterSearch.releaseYear(saved.title,saved.release).equals(PosterSearch.releaseYear(job.title,job.release)))changed|=updatePoster(saved,result,job.explicit,job.initial);
   if(draft!=null&&draft.id.equals(job.id)&&draft.title.equals(job.title)&&PosterSearch.releaseYear(draft.title,draft.release).equals(PosterSearch.releaseYear(job.title,job.release)))updatePoster(draft,result,job.explicit,job.initial);
   if(changed)persist();
-  if("showtimes".equals(stage)&&draft!=null&&draft.id.equals(job.id)){rememberScroll();showtimes();}
+  if("showtimes".equals(stage)&&draft!=null&&draft.id.equals(job.id))renderMovieHeader();
   else if("home".equals(stage))refreshHomeRows();else if("receipt".equals(stage))refreshReceipt(job.id);
   if(job.explicit){if(result.path.isEmpty())toast("No matching poster found. Try Find poster online.");else if(result.tier>=PosterSearch.LIKELY_OFFICIAL)toast("Movie poster updated");else toast("Official poster unavailable. Used a movie-related image.");}
  }

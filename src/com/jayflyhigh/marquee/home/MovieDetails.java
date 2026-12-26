@@ -63,6 +63,14 @@ public final class MovieDetails {
  }
  public static String synopsis(String s){return s!=null&&s.trim().length()>=20&&hasDescription(s)?s.trim():"";}
  public MovieDetails fill(MovieDetails next){return new MovieDetails(description.isEmpty()?next.description:description,genre.isEmpty()?next.genre:genre,rating.isEmpty()?next.rating:rating,duration.isEmpty()?next.duration:duration,betterRelease(release,next.release));}
+ /** Merge independent sources without borrowing facts from another release. */
+ public MovieDetails fillVerified(MovieDetails next){
+  String a=PosterSearch.releaseYear("",release),b=PosterSearch.releaseYear("",next.release);
+  return !a.isEmpty()&&!b.isEmpty()&&!a.equals(b)?this:fill(next);
+ }
+ public boolean sameAs(MovieDetails other){
+  return description.equals(other.description)&&genre.equals(other.genre)&&rating.equals(other.rating)&&duration.equals(other.duration)&&release.equals(other.release);
+ }
  private static String text(Element e){return e==null?"":e.text().trim();}
  private static boolean rtPage(String actual,String matched){
   try{URL a=new URL(actual),m=new URL(matched);String ap=a.getPath().replaceFirst("/$",""),mp=m.getPath().replaceFirst("/pictures$","").replaceFirst("/$","");

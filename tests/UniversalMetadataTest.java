@@ -46,6 +46,9 @@ public class UniversalMetadataTest {
   check(MovieDetails.betterRelease("Dec 18, 2026","Jul 31, 2026").equals("Dec 18, 2026"),"Existing full date preserved");
   MovieDetails sparse=new MovieDetails(plot,"","","","2026");
   var merged=sparse.fill(g);
+  check(sparse.fillVerified(new MovieDetails("A completely different film synopsis.","Comedy","R","1h 40m","1984")).sameAs(sparse),"Do not borrow rating, genre or runtime from a remake");
+  check(!sparse.fillVerified(new MovieDetails("","Adventure","PG13","2h 31m","Dec 18, 2026")).needsMore(),"Progressive merge completes sparse data");
+  check(sparse.fillVerified(g).description.equals(plot),"Preserve existing description");
   check(!merged.needsMore()&&merged.description.equals(plot)&&merged.duration.equals(g.duration)&&merged.release.equals(g.release),"All fields filled for a sparse non-Google import");
   check(!new MovieDetails(plot,"Drama","R","2 h 10 min","2026").fill(g).needsMore(),"Original data plus missing date");
   check(new MovieDetails(plot,"Drama","R","2 h 10 min","2026").fill(g).rating.equals("R"),"Existing classification not replaced");
