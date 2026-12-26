@@ -141,6 +141,10 @@ final class MovieSuggestions {
    ordered.add(stem+" 1½");ordered.add(stem+" 1 1/2");ordered.add(stem+" 1.5");ordered.add(stem);
   }
   ordered.add(primary);
+  // Autocomplete providers truncate broad franchise queries. Probe common sequel forms.
+  if(!raw.matches(".*\\d.*")&&raw.contains(" ")){
+   ordered.add(raw+" 1½");ordered.add(raw+" 1 1/2");ordered.add(raw+" 2");ordered.add(raw+" II");ordered.add(raw+" 3");
+  }
   // For a misspelling, a short prefix can recover real catalog records.
   String first=primary.split(" ")[0];
   if(first.length()>=5)ordered.add(first.substring(0,4));
