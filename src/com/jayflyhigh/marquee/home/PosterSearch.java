@@ -32,6 +32,13 @@ public final class PosterSearch {
   String trailing=clean(cleanTitle(actual).replaceFirst("(?i)^(.*),\\s*(the|a|an)$","$2 $1"));
   return a.equals(trailing);
  }
+ public static String metadataTitleKey(String title){
+  String value=cleanTitle(title).replaceFirst("(?i)^(.*),\\s*(the|a|an)$","$2 $1");
+  return clean(value).replaceFirst("^dr seuss(?:s)? ","").replaceFirst("^(?:the|a|an) ","");
+ }
+ public static boolean metadataTitleEquals(String a,String b){
+  String key=metadataTitleKey(a);return !key.isEmpty()&&key.equals(metadataTitleKey(b));
+ }
  public static boolean titleEvidence(String expected,String label){String title=clean(cleanTitle(expected)),text=clean(label);return !title.isEmpty()&&(" "+text+" ").contains(" "+title+" ");}
  private static boolean yearConflict(String title,String year,String description){
   if(year.isEmpty())return false;

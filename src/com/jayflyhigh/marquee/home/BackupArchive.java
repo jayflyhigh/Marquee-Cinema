@@ -61,6 +61,7 @@ final class BackupArchive {
     if(!movie.poster.isEmpty()&&!art.containsKey(movie.poster))throw new IOException("Missing artwork");
     if(!movie.link.isEmpty()&&!NetworkSafety.syntax(movie.link))movie.link="";
     if(!movie.imdbUrl.isEmpty()&&!NetworkSafety.syntax(movie.imdbUrl))movie.imdbUrl="";
+    if(!movie.tmdbUrl.isEmpty()&&!ScreeningIdentity.mediaId(movie.tmdbUrl).startsWith("tmdb:"))movie.tmdbUrl="";
     result.movies.add(movie);
    }
    readLabels(manifest.getJSONArray("genres"),result.genres);readLabels(manifest.getJSONArray("locations"),result.locations);

@@ -51,6 +51,13 @@ public final class ShareImport {
   try{return "https://www.google.com/search?q="+URLEncoder.encode(query,"UTF-8");}
   catch(Exception impossible){throw new IllegalStateException(impossible);}
  }
+ public static String canonicalSearch(String link,String raw){
+  String target=target(link),hint=fallback(link,raw);
+  if(searchQuery(target).isEmpty()||hint.isEmpty()||!parameter(target,"kgmid","stick","entityid").isEmpty())return target;
+  String term=core(hint),year=year(link,raw);
+  if(!year.isEmpty()&&!term.endsWith(" "+year))term+=" "+year;
+  return term.isEmpty()?target:typedSearch(term);
+ }
  public static final class Film{
   public final String title,year,id;
   public Film(String title,String year,String id){this.title=title;this.year=year;this.id=id;}
@@ -67,10 +74,12 @@ public final class ShareImport {
  public static int matchQuality(String hint,String title,String actualYear){
   if(hint==null||title==null||hint.isEmpty()||title.isEmpty()||!compatibleRelease(hint,title,actualYear))return 0;
   String plain=lookupTitle(hint),query=catalogQuery(hint);
-  if(PosterSearch.catalogTitleEquals(hint,title))return 120;
-  if(PosterSearch.catalogTitleEquals(plain,title+" "+actualYear))return 119;
-  if(PosterSearch.catalogTitleEquals(plain,title))return 118;
-  if(core(plain).equals(core(title))||core(query).equals(core(title)))return 115;
+  // Article variants must rank every candidate identically. Preserve literal
+  // numeric titles and actual titles ending in Movie before stripping qualifiers.
+  if(core(hint).equals(core(title)))return 120;
+  if(core(plain).equals(core(title+" "+actualYear)))return 119;
+  if(core(plain).equals(core(title)))return 118;
+  if(core(query).equals(core(title)))return 115;
   if(CoverSearch.movieAliasMatches(plain,title)||CoverSearch.movieAliasMatches(query,title))return 110;
   return similarity(query,title);
  }
@@ -193,14 +202,14 @@ public final class ShareImport {
   * original hint, never these broadened search strings. */
  public static List<String> catalogQueries(String hint){
   LinkedHashSet<String> terms=new LinkedHashSet<>();
-  String primary=catalogQuery(hint).trim(),full=lookupTitle(hint).trim();
+  String primary=core(catalogQuery(hint)),full=core(lookupTitle(hint));
   if(primary.isEmpty())return Collections.emptyList();
-  terms.add(primary);
-  String bare=primary.replaceFirst("(?i)^(?:the|a|an)\\s+","");
-  if(!bare.equals(primary))terms.add(bare);
-  else if(!primary.matches("(?i)^(?:the|a|an)$"))terms.add("the "+primary);
+  String bare=primary;
+  terms.add(bare);
+  if(!bare.matches("(?:the|a|an)"))terms.add("the "+bare);
   if(!full.equals(primary))terms.add(full);
   String[] words=bare.split("\\s+");
+  if(words.length>=2)terms.add((bare.matches("^[aeiou].*")?"an ":"a ")+bare);
   // Useful shorter prefixes are cheap on suggestion endpoints and recover
   // candidates when the rest of a word or another word was mistyped.
   String first=words[0];
@@ -211,7 +220,7 @@ public final class ShareImport {
    String last=words[words.length-1];
    if(last.length()>=4&&!MINOR.contains(last.toLowerCase(Locale.ROOT)))terms.add(last);
   }else if(bare.length()>=5)terms.add(bare.substring(0,2));
-  if(hint.matches("(?i).*\\s+movie$"))terms.add(hint.trim());
+  if(hint.matches("(?i).*\\s+movie$"))terms.add(core(hint));
   List<String> out=new ArrayList<>();
   for(String word:terms)if(!word.trim().isEmpty()&&!out.contains(word)&&out.size()<5)out.add(word);
   return out;

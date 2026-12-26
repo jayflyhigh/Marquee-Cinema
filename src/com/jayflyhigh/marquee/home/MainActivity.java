@@ -804,8 +804,8 @@ public class MainActivity extends Activity {
  private void openSaved(Movie movie){returnReceiptId="receipt".equals(stage)?movie.id:"";draft=new Movie(movie.json());day=LocalDate.now();try{LocalDate old=LocalDate.parse(draft.date);if(!old.isBefore(day))day=old;}catch(Exception ignored){}location=draft.location;selectedMinute=draft.minute;showPm=Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now());counts=draft.tickets.clone();showScroll=0;requestArtwork(draft,false);showtimes();}
  private void handleIntent(Intent intent){if(intent==null)return;if(MovieReminders.OPEN.equals(intent.getAction())){Movie m=savedById(intent.getStringExtra("id"));intent.setAction(null);if(m!=null){MovieReminders.dismiss(this,m.id);if(draft!=null){new AlertDialog.Builder(this).setTitle("Unfinished screening").setMessage("Discard the unfinished screening to open the reminder?").setNegativeButton("Keep editing",null).setPositiveButton("Open receipt",(d,w)->openReceipt(m)).show();}else openReceipt(m);}return;}if(!Intent.ACTION_SEND.equals(intent.getAction())&&!Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()))return;String raw=sharedText(intent);if(raw==null||raw.trim().isEmpty()){toast("No movie link was shared");return;}final String shared=raw.length()>16384?raw.substring(0,16384):raw;intent.setAction(null);setIntent(intent);if(draft!=null||"import".equals(stage)){new AlertDialog.Builder(this).setTitle("Unfinished screening").setMessage("Replace the current unfinished import?").setNegativeButton("Keep current",null).setPositiveButton("Start new import",(d,w)->importMovie(shared)).show();}else importMovie(shared);}
  private void initDraft(Movie m){prefs.edit().remove("pendingImport").apply();returnReceiptId="";draft=m;
-  for(Movie saved:movies)if(ScreeningIdentity.same(m.title,m.release,m.link,m.imdbUrl,saved.title,saved.release,saved.link,saved.imdbUrl)&&(!ScreeningIdentity.year(m.release).isEmpty()||!ScreeningIdentity.mediaId(m.imdbUrl).isEmpty()||!ScreeningIdentity.mediaId(m.link).isEmpty())){
-   Importer.fillDetails(m,Importer.detailsOf(saved));if(m.poster.isEmpty()&&hasImage(saved.poster)){m.poster=saved.poster;m.posterOrigin=saved.posterOrigin;m.posterPolicy=saved.posterPolicy;}if(m.imdbUrl.isEmpty())m.imdbUrl=saved.imdbUrl;break;
+  for(Movie saved:movies)if(Importer.sameFilm(m,saved)){
+   Importer.fillDetails(m,Importer.detailsOf(saved));if(m.poster.isEmpty()&&hasImage(saved.poster)){m.poster=saved.poster;m.posterOrigin=saved.posterOrigin;m.posterPolicy=saved.posterPolicy;}if(m.imdbUrl.isEmpty())m.imdbUrl=saved.imdbUrl;if(m.tmdbUrl.isEmpty())m.tmdbUrl=saved.tmdbUrl;
   }
   day=LocalDate.now();location=LocationChoices.first(locations);counts=new int[]{0,0,0};selectedMinute=-1;showPm=Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now());showScroll=0;requestArtwork(draft,false);showtimes();if(foreground){clockHandler.removeCallbacks(metadataRetryTick);clockHandler.post(metadataRetryTick);}}
  private String sharedText(Intent intent){
@@ -818,7 +818,7 @@ public class MainActivity extends Activity {
   CharSequence subject=intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT);if(subject==null)subject=intent.getCharSequenceExtra(Intent.EXTRA_TITLE);
   return ShareImport.combine(value.toString(),subject==null?"":subject.toString());
  }
- // The rendered panel has priority over catalog suggestions for this import only.
+ // The rendered panel enriches the resolved catalog film; it is not a competing identity.
  private PanelReader reader;
  private void closePanelReader(){
   PanelReader current=reader;reader=null;
@@ -826,7 +826,7 @@ public class MainActivity extends Activity {
  }
  private final class PanelReader {
   final int token;final String raw;final Movie local;
-  WebView web;Runnable fallback;int samples;
+  WebView web;Runnable fallback;int samples;Movie panelCandidate,catalogResult;
   final Runnable deadline=()->complete(null);
   final Runnable poll=this::probe;
   PanelReader(int token,String raw,Movie local){this.token=token;this.raw=raw;this.local=local;}
@@ -877,7 +877,8 @@ public class MainActivity extends Activity {
         if(++samples>=2||(!panel.poster.isEmpty()&&!panel.details.needsMore())){
          Movie result=Importer.sharedDraft(raw);result.title=panel.title;
          Importer.fillDetails(result,panel.details);result.panelPoster=panel.poster;
-         complete(result);return;
+         panelCandidate=result;
+         if(catalogResult!=null){complete(null);return;}
         }
        }
       }
@@ -888,8 +889,14 @@ public class MainActivity extends Activity {
   }
   void complete(Movie result){
    if(!current())return;
-   Runnable next=fallback;closePanelReader();
-   if(result!=null)finishImport(token,result);else if(next!=null)next.run();
+   Runnable next=fallback;Movie panel=result!=null?result:panelCandidate;
+   Movie canonical=catalogResult;
+   closePanelReader();
+   if(canonical!=null&&!canonical.title.isEmpty()){
+    if(panel!=null)Importer.mergeFilm(canonical,panel);
+    finishImport(token,canonical);
+   }else if(panel!=null)finishImport(token,panel);
+   else if(next!=null)next.run();
   }
   void close(){
    clockHandler.removeCallbacks(deadline);clockHandler.removeCallbacks(poll);fallback=null;
@@ -930,7 +937,8 @@ public class MainActivity extends Activity {
      finishImport(token,result);
     };
     if(reader!=null&&reader.current()){
-     reader.fallback=deliver;
+     reader.fallback=deliver;reader.catalogResult=result;
+     if(reader.panelCandidate!=null){reader.complete(null);return;}
      // A verified catalog result is ready. Give the rendered Google panel
      // a short chance to supply its richer result, never its full timeout.
      if(!result.title.isEmpty())clockHandler.postDelayed(()->{
@@ -946,6 +954,7 @@ public class MainActivity extends Activity {
   if(token!=importToken||isFinishing()||isDestroyed()||!"import".equals(stage))return;
   importToken++;
   if(importJob!=null)importJob.cancel(true);
+  if(!result.title.isEmpty())Importer.reuseFacts(result);
   initDraft(result);
   if(result.title.isEmpty())editMovie();
  }
@@ -1227,7 +1236,7 @@ public class MainActivity extends Activity {
   menuItem(box,"restore","Choose poster from phone","",WHITE,()->{commit.run();d.dismiss();pickImage("poster");});
   d.setOnShowListener(v->d.getButton(-1).setOnClickListener(w->{if(MovieTitle.clean(ed[0].getText().toString(),draft.link).isEmpty()){ed[0].setError("Enter a movie name");return;}commit.run();d.dismiss();if(!ScreeningIdentity.normalize(values[0]).equals(ScreeningIdentity.normalize(draft.title))||!ScreeningIdentity.year(values[5]).equals(ScreeningIdentity.year(draft.release))){
     new AlertDialog.Builder(this).setTitle("Movie identity changed").setMessage("Refresh automatically retrieved movie details and artwork? Manually chosen artwork will be kept.").setNegativeButton("Keep existing",(a,b)->showtimes()).setPositiveButton("Refresh",(a,b)->{
-     if(draft==null)return;draft.link="";draft.imdbUrl="";if(values[1].equals(ed[1].getText().toString().trim()))draft.description="";if(values[2].equals(ed[2].getText().toString().trim()))draft.rating="";if(values[3].equals(ed[3].getText().toString().trim()))draft.duration="";if(values[4].equals(ed[4].getText().toString().trim()))draft.genre="";
+     if(draft==null)return;draft.link="";draft.imdbUrl="";draft.tmdbUrl="";if(values[1].equals(ed[1].getText().toString().trim()))draft.description="";if(values[2].equals(ed[2].getText().toString().trim()))draft.rating="";if(values[3].equals(ed[3].getText().toString().trim()))draft.duration="";if(values[4].equals(ed[4].getText().toString().trim()))draft.genre="";
      if(!manualPoster(draft)){draft.poster="";draft.posterPolicy=0;draft.posterOrigin="";}requestArtwork(draft,true);showtimes();
     }).show();
    }else{requestArtwork(draft,false);showtimes();}}));d.show();
@@ -1267,7 +1276,7 @@ public class MainActivity extends Activity {
   String prefix=movie.id+"|"+movie.title+"|";
   for(String active:metadataTokens.keySet())if(active.startsWith(prefix))return;
   String key=metadataKey(movie);if(!metadataRetry.begin(key,android.os.SystemClock.elapsedRealtime(),force))return;
-  String id=movie.id,title=movie.title,release=movie.release,link=movie.link,imdb=movie.imdbUrl;
+  String id=movie.id,title=movie.title,release=movie.release,link=movie.link,imdb=movie.imdbUrl,tmdb=movie.tmdbUrl;
   Object token=new Object();metadataTokens.put(key,token);
   if(force)Importer.clearAppleCache(movie.title);
   if("showtimes".equals(stage)&&detailText!=null&&detailText.isAttachedToWindow())renderMetadataHeader();
@@ -1275,7 +1284,7 @@ public class MainActivity extends Activity {
   boolean[] changed={false}; // read/written only on the UI thread
   lookupJobs.put(key,metadataPool.submit(()->{
    MovieDetails details=existing;
-   try{details=new Importer(this).findMetadata(title,release,link,imdb,existing,partial->runOnUiThread(()->
+   try{details=new Importer(this).findMetadata(title,release,link,imdb,tmdb,existing,partial->runOnUiThread(()->
     acceptMetadata(key,token,id,title,release,link,partial,false,changed)));}catch(Exception | LinkageError ignored){}
    final MovieDetails result=details;
    runOnUiThread(()->acceptMetadata(key,token,id,title,release,link,result,true,changed));

@@ -82,14 +82,14 @@ public final class MovieDetails {
   if(!rtPage(base,matched))return new MovieDetails("","");
   Element meta=d.selectFirst("meta[property=og:title]");
   String name=meta==null?"":meta.attr("content").replaceFirst("(?i)\\s*\\|\\s*Rotten Tomatoes$","");
-  if(!PosterSearch.catalogTitleEquals(title,name)&&!CoverSearch.movieAliasMatches(title,name))return new MovieDetails("","");
+  if(!PosterSearch.metadataTitleEquals(title,name)&&!CoverSearch.movieAliasMatches(title,name))return new MovieDetails("","");
   String desc=synopsis(text(d.selectFirst("[data-qa=synopsis-value], [data-qa=movie-info-synopsis], [slot=synopsis]")));
   LinkedHashSet<String> genres=new LinkedHashSet<>();String rating="",runtime="",release="",streamDate="";
   for(Element label:d.select("[data-qa=item-label]")){
    String key=text(label).toLowerCase(Locale.ROOT);
    Element dt=label.closest("dt");Element dd=dt==null?null:dt.nextElementSibling();
    if(dd==null||!dd.tagName().equals("dd"))continue;
-   if(key.equals("genre"))for(Element g:dd.select("[data-qa=item-value]")){if(!text(g).isEmpty())genres.add(text(g));}
+   if(key.equals("genre")||key.equals("genres")){for(Element g:dd.select("[data-qa=item-value]")){if(!text(g).isEmpty())genres.add(text(g));}if(genres.isEmpty()&&!text(dd).isEmpty())genres.add(text(dd));}
    else if(key.equals("rating")||key.equals("content rating"))rating=text(dd);
    else if(key.equals("runtime")||key.equals("running time"))runtime=text(dd);
    else if(key.equals("release date (theaters)")||key.equals("release date")||key.equals("premiere date")||key.equals("first aired"))release=text(dd);

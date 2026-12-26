@@ -87,3 +87,6 @@ java -cp build/tests ParallelLookupTest
 
 javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/CatalogMetadata.java tests/CatalogMetadataTest.java
 java -cp build/tests:libs/jsoup-1.24.1.jar CatalogMetadataTest
+
+javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/MovieFactsCache.java tests/UnifiedMetadataTest.java
+java -cp build/tests:libs/jsoup-1.24.1.jar com.jayflyhigh.marquee.home.UnifiedMetadataTest

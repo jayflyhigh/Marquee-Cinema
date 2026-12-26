@@ -13,17 +13,17 @@ public final class CatalogMetadata {
   try{return "https://itunes.apple.com/search?country=US&media=movie&entity=movie&attribute=movieTerm&limit=25&term="+URLEncoder.encode(PosterSearch.cleanTitle(title),"UTF-8");}
   catch(Exception e){throw new IllegalArgumentException(e);}
  }
- private static String key(String raw){
-  String s=Normalizer.normalize(PosterSearch.cleanTitle(raw),Normalizer.Form.NFKD).replaceAll("\\p{M}+","").toLowerCase(Locale.ROOT);
-  return s.replaceAll("[’']","").replaceAll("[^\\p{L}\\p{N}]+"," ").trim().replaceAll(" +"," ");
- }
- private static String alias(String s){
-  // Catalog/store titles may add a verified book author's possessive prefix.
-  return key(s).replaceFirst("^dr seuss(?:s)? ","").replaceFirst("^(?:the|a|an) ","");
- }
- public static boolean sameTitle(String a,String b){
-  String x=alias(a),y=alias(b);
-  return !x.isEmpty()&&x.equals(y);
+ public static boolean sameTitle(String a,String b){return PosterSearch.metadataTitleEquals(a,b);}
+ /** Same verified film, not merely a similar title. Known conflicting IDs
+  * and years always take precedence over alias matching. */
+ public static boolean sameFilm(String title,String release,String imdb,String tmdb,
+                                String otherTitle,String otherRelease,String otherImdb,String otherTmdb){
+  String y=PosterSearch.releaseYear(title,release),oy=PosterSearch.releaseYear(otherTitle,otherRelease);
+  if(!y.isEmpty()&&!oy.isEmpty()&&!y.equals(oy))return false;
+  String a=ScreeningIdentity.mediaId(imdb),b=ScreeningIdentity.mediaId(otherImdb);
+  String c=ScreeningIdentity.mediaId(tmdb),d=ScreeningIdentity.mediaId(otherTmdb);
+  if(!a.isEmpty()&&!b.isEmpty()&&!a.equals(b)||!c.isEmpty()&&!d.isEmpty()&&!c.equals(d))return false;
+  return !a.isEmpty()&&a.equals(b)||!c.isEmpty()&&c.equals(d)||!y.isEmpty()&&y.equals(oy)&&sameTitle(title,otherTitle);
  }
  public static final class Entry{
   public final String id,title,kind,date,description,genre,rating;public final long runtimeMillis;
