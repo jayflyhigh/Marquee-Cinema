@@ -52,6 +52,25 @@ final class MovieSuggestions {
  private static String searchKey(String value){
   return PosterSearch.metadataTitleKey(fractionKey(value));
  }
+ private static int distance(String a,String b){
+  int[] d=new int[b.length()+1];for(int j=0;j<d.length;j++)d[j]=j;
+  for(int i=1;i<=a.length();i++){int prev=d[0];d[0]=i;for(int j=1;j<d.length;j++){int old=d[j];d[j]=Math.min(Math.min(d[j]+1,d[j-1]+1),prev+(a.charAt(i-1)==b.charAt(j-1)?0:1));prev=old;}}
+  return d[b.length()];
+ }
+ private static boolean unordered(String query,String title){
+  String[] words=title.split(" ");boolean[] used=new boolean[words.length];
+  for(String q:query.split(" ")){
+   if(q.matches("the|a|an|and|of|to"))continue;
+   int best=-1,cost=999;
+   for(int i=0;i<words.length;i++)if(!used[i]){
+    int n=distance(q,words[i]);if(words[i].startsWith(q)&&q.length()>=3)n=0;
+    if(n<cost){cost=n;best=i;}
+   }
+   if(best<0||cost>(q.matches(".*\\d.*")?0:q.length()>=5?2:q.length()>=3?1:0))return false;
+   used[best]=true;
+  }
+  return true;
+ }
  private static final class Query {
   final String hint,explicit,prefix,full;
   Query(String input){
@@ -90,6 +109,8 @@ final class MovieSuggestions {
     for(String word:title.split(" "))
      if(ShareImport.matchQuality(prefix,word,option.year)>=70)return 60;
    }
+   if(prefix.length()>=3&&unordered(prefix,title))return 65;
+   if(prefix.replace(" ","").equals(title.replace(" ","")))return 140;
    return 0;
   }
  }
@@ -141,6 +162,8 @@ final class MovieSuggestions {
    ordered.add(stem+" 1½");ordered.add(stem+" 1 1/2");ordered.add(stem+" 1.5");ordered.add(stem);
   }
   ordered.add(primary);
+  if(raw.contains(" ")){String[] words=raw.split(" ");List<String> reverse=Arrays.asList(words.clone());Collections.reverse(reverse);ordered.add(String.join(" ",reverse));}
+
   // Autocomplete providers truncate broad franchise queries. Probe common sequel forms.
   if(!raw.matches(".*\\d.*")&&raw.contains(" ")){
    ordered.add(raw+" 1½");ordered.add(raw+" 1 1/2");ordered.add(raw+" 2");ordered.add(raw+" II");ordered.add(raw+" 3");
