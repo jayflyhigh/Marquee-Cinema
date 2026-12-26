@@ -228,7 +228,9 @@ public class Importer {
     if(title.isEmpty()||year.isEmpty()||!tmdb.matches("[0-9]+"))continue;
     String im=imdb.matches("tt[0-9]+")?"https://www.imdb.com/title/"+imdb+"/":"";
     String tm="https://www.themoviedb.org/movie/"+tmdb;
-    options.add(new MovieSuggestions.Option(title,year,im,tm,tm,"",new MovieDetails("","","","",year),1));
+    String file=wikiClaim(claims,"P3383");
+    String poster=file.isEmpty()?"":"https://commons.wikimedia.org/wiki/Special:FilePath/"+URLEncoder.encode(file.replace(' ','_'),"UTF-8").replace("+","%20")+"?width=400";
+    options.add(new MovieSuggestions.Option(title,year,im,tm,tm,poster,new MovieDetails("","","","",year),1));
    }
    publish.accept(options);
   });
@@ -847,6 +849,13 @@ public class Importer {
    publish.accept(imdbMetadata(url,title,release));
   });
   sources.add(publish->wikiMetadata(title,release,publish));
+  // Search Apple with verified release and alternate punctuation independently.
+  sources.add(publish->{
+   String alternate=title.replace("½"," 1/2").replaceAll("[–—]","-");
+   for(String term:new LinkedHashSet<String>(Arrays.asList(title+" "+release,alternate))){
+    try{publish.accept(CatalogMetadata.choose(appleLookup(term),title,release)==null?new MovieDetails("","","","",""):CatalogMetadata.choose(appleLookup(term),title,release).details());}catch(Exception ignored){}
+   }
+  });
   if(sharedLink!=null&&goodUrl(sharedLink)&&!MovieTitle.searchLink(sharedLink)&&!sharedLink.equals(knownImdb)
      &&!MovieTitle.host(sharedLink).matches("(?:www\\.)?themoviedb\\.org")){
    sources.add(publish->{
@@ -857,7 +866,7 @@ public class Importer {
    });
   }
   MovieDetails[] found={initial};
-  ParallelLookup.collect(sources,14000,result->{
+  ParallelLookup.collect(sources,25000,result->{
    // Cache only verified source data, never user-edited fields.
    FACTS.put(title,release,knownImdb,knownTmdb,result);
    MovieDetails next=found[0].fillVerified(result);
