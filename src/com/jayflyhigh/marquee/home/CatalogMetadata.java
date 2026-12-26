@@ -10,7 +10,7 @@ import java.util.*;
 public final class CatalogMetadata {
  private CatalogMetadata(){}
  public static String searchUrl(String title){
-  try{return "https://itunes.apple.com/search?country=US&media=movie&entity=movie&attribute=movieTerm&limit=25&term="+URLEncoder.encode(PosterSearch.cleanTitle(title),"UTF-8");}
+  try{return "https://itunes.apple.com/search?country=US&media=movie&entity=movie&attribute=movieTerm&limit=200&term="+URLEncoder.encode(PosterSearch.cleanTitle(title),"UTF-8");}
   catch(Exception e){throw new IllegalArgumentException(e);}
  }
  public static boolean sameTitle(String a,String b){return PosterSearch.metadataTitleEquals(a,b);}
