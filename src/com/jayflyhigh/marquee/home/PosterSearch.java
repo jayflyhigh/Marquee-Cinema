@@ -34,6 +34,7 @@ public final class PosterSearch {
  }
  public static String metadataTitleKey(String title){
   String value=cleanTitle(title).replaceFirst("(?i)^(.*),\\s*(the|a|an)$","$2 $1");
+  value=value.replaceAll("(?i)1\\s*1\\s*[/⁄]\\s*2|1\\s*½|1\\s*[/⁄]\\s*2|1\\.5|one and a half"," oneandhalf ");
   return clean(value).replaceFirst("^dr seuss(?:s)? ","").replaceFirst("^(?:the|a|an) ","");
  }
  public static boolean metadataTitleEquals(String a,String b){
