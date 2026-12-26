@@ -69,7 +69,8 @@ final class MovieSuggestions {
     if(fractionKey(option.title).contains("oneandhalf"))return 250;
    }
    if(prefix.contains("oneandhalf")&&title.contains("oneandhalf")&&title.replace("oneandhalf","").trim().equals(prefix.replace("oneandhalf","").trim()))return 250;
-   if(!ShareImport.compatibleRelease(hint,option.title,option.year))return 0;
+   // Live discovery is not automatic import: related franchise titles are selectable.
+   if(!prefix.isEmpty()&&(title.equals(prefix)||title.startsWith(prefix+" ")||(" "+title+" ").contains(" "+prefix+" ")))return title.equals(prefix)?250:155;
    if(prefix.isEmpty()||title.isEmpty())return 0;
    // Exact matches and release qualifiers take precedence over prefixes.
    if(title.equals(prefix)||title.equals(full)){
