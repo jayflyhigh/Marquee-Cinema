@@ -85,6 +85,11 @@ final class MovieSuggestions {
    if(!option.valid()||hint.isEmpty())return 0;
    String title=searchKey(option.title);
    if(!explicit.isEmpty()&&!explicit.equals(option.year)&&!title.equals(full))return 0;
+   if(title.equals(full))return 400;
+   if(title.equals(prefix))return 350;
+   if(prefix.replace(" ","").equals(title.replace(" ","")))return 330;
+   if(prefix.length()>=4&&distance(prefix,title)<=Math.max(1,prefix.length()/6)&&!prefix.matches(".*\\d.*"))return 290;
+   if(prefix.length()>=3&&unordered(prefix,title)&&unordered(title,prefix))return 280;
    if(title.equals(prefix)||title.equals(full)){
     if(fractionKey(option.title).contains("oneandhalf"))return 250;
    }
