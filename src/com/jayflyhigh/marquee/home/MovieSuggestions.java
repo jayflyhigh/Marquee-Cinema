@@ -57,14 +57,15 @@ final class MovieSuggestions {
   Query(String input){
    hint=MovieSuggestions.hint(input);
    String typed=hint.isEmpty()?"":ShareImport.typedSearch(input.trim());
-   explicit=hint.isEmpty()?"":ShareImport.year(typed,typed);
+   java.util.regex.Matcher yearSuffix=java.util.regex.Pattern.compile("\\s+((?:19|20)\\d{2})$").matcher(hint);
+   explicit=yearSuffix.find()?yearSuffix.group(1):"";
    prefix=hint.isEmpty()?"":searchKey(ShareImport.catalogQuery(hint));
    full=searchKey(hint);
   }
   int score(Option option){
    if(!option.valid()||hint.isEmpty())return 0;
-   if(!explicit.isEmpty()&&!explicit.equals(option.year))return 0;
    String title=searchKey(option.title);
+   if(!explicit.isEmpty()&&!explicit.equals(option.year)&&!title.equals(full))return 0;
    if(title.equals(prefix)||title.equals(full)){
     if(fractionKey(option.title).contains("oneandhalf"))return 250;
    }
