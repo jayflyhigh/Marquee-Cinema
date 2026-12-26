@@ -345,12 +345,14 @@ public final class V32Instrumentation extends Instrumentation {
  private void offlineCatalog()throws Exception{
   Class<?> type=Class.forName("com.jayflyhigh.marquee.home.OfflineMovieCatalog");Method get=type.getDeclaredMethod("get",Context.class);get.setAccessible(true);Object catalog=get.invoke(null,context);
   invoke(catalog,"warm",new Class<?>[0]);check((Integer)invoke(catalog,"size",new Class<?>[0])>=5000,"bundled SQLite movie records");
-  for(String query:new String[]{"lion king 1/2","king lion 1.5","lion king 3 hakuna matata"}){
+  for(String query:new String[]{"lion king 1/2","king lion 1.5","lion king 3 hakuna matata","li on ki ng 1/2","thelionking1½","lionking1/2"}){
    List<?> rows=(List<?>)invoke(catalog,"search",new Class<?>[]{String.class},query);
    check(!rows.isEmpty()&&((String)field(rows.get(0),"imdb")).contains("tt0318403"),"offline correct canonical identity: "+query);
   }
-  List<?> rows=(List<?>)invoke(catalog,"search",new Class<?>[]{String.class},"back to the future");
-  check(!rows.isEmpty()&&((String)field(rows.get(0),"imdb")).contains("tt0088763"),"offline classic movie identity");
+  for(String query:new String[]{"back to the future","backtothefuture","back to thefu ture","backtothefut"}){
+   List<?> rows=(List<?>)invoke(catalog,"search",new Class<?>[]{String.class},query);
+   check(!rows.isEmpty()&&((String)field(rows.get(0),"imdb")).contains("tt0088763"),"offline classic movie identity: "+query);
+  }
  }
  private void liveMovieSuggestions()throws Exception{
   main(()->{try{invoke(activity,"addMovieDialog",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});

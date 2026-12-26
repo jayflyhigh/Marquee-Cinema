@@ -164,23 +164,23 @@ public class Importer {
  List<MovieSuggestions.Option> suggest(String query,List<MovieSuggestions.Option> seed,Consumer<List<MovieSuggestions.Option>> progress){
   if(!MovieSuggestions.online(query)||Thread.currentThread().isInterrupted())return seed;
   if(SUGGESTIONS.fresh(query))return seed;
-  List<String> terms=MovieSuggestions.providerTerms(query);
+  List<String> terms=MovieSuggestions.providerTerms(query,seed);
   if(terms.isEmpty())return seed;
   final boolean shortQuery=MovieSuggestions.key(query).length()<2;
   final boolean franchise=!terms.get(0).matches(".*\\d.*")&&terms.get(0).contains(" ");
   List<ParallelLookup.Source<List<MovieSuggestions.Option>>> sources=new ArrayList<>();
   sources.add(publish->{
-   int useful=0,attempts=0;
+   int useful=0,attempts=0;boolean strong=false;
    for(String term:terms){
     if(Thread.currentThread().isInterrupted()||attempts>=5||shortQuery&&attempts>0)break;
     // Once we have matching records, only probe explicit franchise forms
     // to recover sequels truncated from IMDb's autocomplete response.
-    if(attempts>0&&useful>0&&(!franchise||!(term.endsWith(" 1½")||term.endsWith(" 2"))))continue;
+    if(attempts>0&&useful>0&&(!franchise||!(term.endsWith(" 1½")||term.endsWith(" 2")))&&!( !strong&&term.equals(terms.get(0).replace(" ",""))))continue;
     attempts++;
     try{
      List<MovieSuggestions.Option> options=new ArrayList<>();
      for(ShareImport.Film film:filmCandidates(term))options.add(MovieSuggestions.Option.imdb(film));
-     if(!options.isEmpty()){useful+=MovieSuggestions.rankUnique(query,options,MovieSuggestions.LIMIT).size();publish.accept(options);}
+     if(!options.isEmpty()){List<MovieSuggestions.Option> ranked=MovieSuggestions.rankUnique(query,options,MovieSuggestions.LIMIT);useful+=ranked.size();if(!ranked.isEmpty()&&MovieSuggestions.score(query,ranked.get(0))>=330)strong=true;publish.accept(options);}
     }catch(IOException ex){if(stopProvider(ex))break;}
    }
   });

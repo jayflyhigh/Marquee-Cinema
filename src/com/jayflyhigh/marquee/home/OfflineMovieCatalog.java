@@ -20,13 +20,33 @@ final class OfflineMovieCatalog extends SQLiteOpenHelper {
   if(instance==null)instance=new OfflineMovieCatalog(c.getApplicationContext());return instance;
  }
  private final Context context;
- private OfflineMovieCatalog(Context c){super(c,"movie_search.db",null,1);context=c;setWriteAheadLoggingEnabled(true);}
+ private OfflineMovieCatalog(Context c){super(c,"movie_search.db",null,2);context=c;setWriteAheadLoggingEnabled(true);}
  @Override public void onCreate(SQLiteDatabase db){
   db.execSQL("CREATE TABLE movies (_id INTEGER PRIMARY KEY, identity TEXT UNIQUE NOT NULL, title TEXT, year TEXT, imdb TEXT, tmdb TEXT, link TEXT, poster TEXT, description TEXT, genre TEXT, rating TEXT, duration TEXT, release TEXT, priority INTEGER, aliases TEXT, people TEXT, keywords TEXT, franchise TEXT, popularity INTEGER)");
   db.execSQL("CREATE VIRTUAL TABLE movie_fts USING fts4(terms, tokenize=unicode61)");
   db.execSQL("CREATE TABLE catalog_meta (k TEXT PRIMARY KEY,v INTEGER)");
+  createSpacingIndex(db);
  }
- @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){}
+ private static void createSpacingIndex(SQLiteDatabase db){
+  db.execSQL("CREATE TABLE movie_spacing (key TEXT NOT NULL, movie_id INTEGER NOT NULL, PRIMARY KEY(key,movie_id)) WITHOUT ROWID");
+  db.execSQL("CREATE INDEX movie_spacing_id ON movie_spacing(movie_id)");
+ }
+ private static void indexSpacing(SQLiteDatabase db,long row,String title,Collection<String> aliases){
+  LinkedHashSet<String> keys=new LinkedHashSet<>(MovieSuggestions.spacingKeys(title));
+  for(String alias:aliases)keys.addAll(MovieSuggestions.spacingKeys(alias));
+  db.execSQL("DELETE FROM movie_spacing WHERE movie_id=?",new Object[]{row});
+  for(String key:keys)db.execSQL("INSERT OR IGNORE INTO movie_spacing(key,movie_id) VALUES (?,?)",new Object[]{key,row});
+ }
+ @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){
+  if(oldVersion<2){
+   createSpacingIndex(db);
+   // SQLiteOpenHelper wraps the migration in a transaction. Preserve all
+   // learned movies, posters, metadata and existing full-text records.
+   try(Cursor c=db.rawQuery("SELECT _id,title,aliases FROM movies",null)){
+    while(c.moveToNext())indexSpacing(db,c.getLong(0),str(c,"title"),split(str(c,"aliases")));
+   }
+  }
+ }
  synchronized void warm(){
   if(ready)return;
   try{
@@ -70,6 +90,7 @@ final class OfflineMovieCatalog extends SQLiteOpenHelper {
   String[] values={o.title,o.year,o.imdb,o.tmdb,o.link,o.poster,o.details.description,o.details.genre,o.details.rating,o.details.duration,o.details.release,Integer.toString(o.priority),String.join("|",o.aliases),o.search.people,o.search.keywords,o.search.franchise,Integer.toString(o.search.popularity)};
   for(int i=0;i<COLS.length;i++)v.put(COLS[i],values[i]);
   if(row<0)row=db.insertOrThrow("movies",null,v);else db.update("movies",v,"_id=?",new String[]{Long.toString(row)});
+  indexSpacing(db,row,o.title,o.aliases);
   String titles=o.title+" "+String.join(" ",o.aliases);
   StringBuilder terms=new StringBuilder(SearchIntelligence.norm(titles+" "+o.year+" "+o.search.people+" "+o.search.franchise+" "+o.search.keywords+" "+o.details.description+" "+o.details.genre));
   for(String title:Arrays.asList(o.title,String.join(" ",o.aliases),o.search.people)){
@@ -82,16 +103,25 @@ final class OfflineMovieCatalog extends SQLiteOpenHelper {
  List<MovieSuggestions.Option> search(String input){
   if(!ready||Thread.currentThread().isInterrupted())return Collections.emptyList();
   String match=SearchIntelligence.ftsTerms(input);
-  if(match.isEmpty())return Collections.emptyList();
+  Set<String> joined=MovieSuggestions.spacingQueryKeys(input);
+  if(match.isEmpty()&&joined.isEmpty())return Collections.emptyList();
   try{
    List<MovieSuggestions.Option> result=new ArrayList<>();
    SQLiteDatabase db=getReadableDatabase();
+   // Indexed compact title prefixes find joined and split titles before
+   // tokenized FTS. Search only titles/aliases, not plot text.
+   for(String key:joined){
+    if(Thread.currentThread().isInterrupted())return Collections.emptyList();
+    try(Cursor c=db.rawQuery("SELECT m.* FROM movie_spacing s JOIN movies m ON m._id=s.movie_id WHERE s.key>=? AND s.key<? ORDER BY (s.key=?) DESC,m.popularity DESC LIMIT 100",new String[]{key,key+"\uFFFF",key})){
+     while(c.moveToNext()&&!Thread.currentThread().isInterrupted())result.add(option(c));
+    }
+   }
    // Exact title and phrase-prefix candidates bypass popularity-based sampling.
    String title=SearchIntelligence.parse(input).providerQuery().replace("%","").replace("_","");
    try(Cursor c=db.rawQuery("SELECT * FROM movies WHERE title LIKE ? OR title LIKE ? ORDER BY popularity DESC LIMIT 100",new String[]{title+"%","The "+title+"%"})){while(c.moveToNext()&&!Thread.currentThread().isInterrupted())result.add(option(c));}
    String strict=String.join(" AND ",SearchIntelligence.words(SearchIntelligence.parse(input).providerQuery()).stream().filter(w->w.matches("[\\p{L}\\p{N}]+")).map(w->w+"*").toArray(String[]::new));
    if(!strict.isEmpty()&&!strict.equals(match))try(Cursor c=db.rawQuery("SELECT m.* FROM movie_fts JOIN movies m ON m._id=movie_fts.docid WHERE movie_fts MATCH ? ORDER BY m.popularity DESC LIMIT 120",new String[]{strict})){while(c.moveToNext()&&!Thread.currentThread().isInterrupted())result.add(option(c));}
-   try(Cursor c=db.rawQuery("SELECT m.* FROM movie_fts JOIN movies m ON m._id=movie_fts.docid WHERE movie_fts MATCH ? ORDER BY m.popularity DESC LIMIT 260",new String[]{match})){while(c.moveToNext()&&!Thread.currentThread().isInterrupted())result.add(option(c));}
+   if(!match.isEmpty())try(Cursor c=db.rawQuery("SELECT m.* FROM movie_fts JOIN movies m ON m._id=movie_fts.docid WHERE movie_fts MATCH ? ORDER BY m.popularity DESC LIMIT 260",new String[]{match})){while(c.moveToNext()&&!Thread.currentThread().isInterrupted())result.add(option(c));}
    return MovieSuggestions.rank(input,result,100);
   }catch(Exception e){Log.w("MarqueeSearch","Offline lookup failed",e);return Collections.emptyList();}
  }

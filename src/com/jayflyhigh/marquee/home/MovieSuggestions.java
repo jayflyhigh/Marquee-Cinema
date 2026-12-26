@@ -23,6 +23,7 @@ final class MovieSuggestions {
   final ShareImport.MatchProfile matchProfile;
   final List<ShareImport.MatchProfile> aliasProfiles;
   final List<String> normalizedAliases;
+  final Set<String> spacingKeys;
   Option(String title,String year,String imdb,String tmdb,String link,String poster,MovieDetails details,int priority){
    this(title,year,imdb,tmdb,link,poster,"",details,priority);
   }
@@ -43,6 +44,7 @@ final class MovieSuggestions {
    List<String> normalized=new ArrayList<>();
    for(String alias:this.aliases){profiles.add(new ShareImport.MatchProfile(alias));normalized.add(searchKey(alias));}
    aliasProfiles=Collections.unmodifiableList(profiles);normalizedAliases=Collections.unmodifiableList(normalized);
+   LinkedHashSet<String> joined=new LinkedHashSet<>(spacingKeys(title));for(String alias:this.aliases)joined.addAll(spacingKeys(alias));spacingKeys=Collections.unmodifiableSet(joined);
    imdbId=ScreeningIdentity.mediaId(imdb);tmdbId=ScreeningIdentity.mediaId(tmdb);
    valid=!title.trim().isEmpty()&&title.length()<=180&&year.matches("(?:18|19|20)\\d{2}");
    List<String> keys=new ArrayList<>(3);
@@ -90,7 +92,7 @@ final class MovieSuggestions {
  static String hint(String input){
   String value=input==null?"":input.trim();
   if(value.isEmpty()||!ShareImport.url(value).isEmpty())return "";
-  return value;
+  return value.replaceAll("[\\s\\p{Z}]+"," ").trim();
  }
  static String key(String input){
   return input==null?"":input.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+"," ").replaceFirst("^(?:the|a|an) ","");
@@ -101,6 +103,45 @@ final class MovieSuggestions {
  }
  private static String searchKey(String value){
   return PosterSearch.metadataTitleKey(fractionKey(value));
+ }
+ /** Both article-neutral and full joined spellings, never used to merge movie IDs. */
+ static Set<String> spacingKeys(String raw){
+  LinkedHashSet<String> keys=new LinkedHashSet<>();
+  String canonical=searchKey(raw).replace(" ","");if(!canonical.isEmpty())keys.add(canonical);
+  String title=PosterSearch.cleanTitle(raw).replaceFirst("(?i)^(.*),\\s*(the|a|an)$","$2 $1");
+  String full=searchKey("zz "+title);
+  if(full.startsWith("zz ")){String joined=full.substring(3).replace(" ","");if(!joined.isEmpty())keys.add(joined);}
+  return keys;
+ }
+ static Set<String> spacingQueryKeys(String input){
+  String title=SearchIntelligence.parse(hint(input)).providerQuery();
+  LinkedHashSet<String> keys=new LinkedHashSet<>(spacingKeys(ShareImport.catalogQuery(title)));
+  keys.addAll(spacingKeys(title));return keys;
+ }
+ static boolean spacingExact(String input,Option option){
+  String title=hint(input);if(title.isEmpty())return false;
+  return !Collections.disjoint(spacingKeys(ShareImport.catalogQuery(title)),option.spacingKeys);
+ }
+ static List<String> providerTerms(String input,List<Option> verified){
+  LinkedHashSet<String> terms=new LinkedHashSet<>();
+  List<String> ordinary=providerTerms(input);
+  if(ordinary.isEmpty())return ordinary;
+  boolean exact=false;
+  if(!SearchIntelligence.parse(input).descriptive())for(Option option:verified){
+   if(spacingExact(input,option)&&score(input,option)>=330){
+    exact=true;
+    if(!searchKey(ShareImport.catalogQuery(hint(input))).equals(option.normalizedTitle))terms.add(option.title);
+    break;
+   }
+  }
+  terms.add(ordinary.get(0));
+  // If a title is absent from the offline catalog, let providers try the
+  // joined spelling too. Keep it inside the existing request budget.
+  if(!exact&&!SearchIntelligence.parse(input).descriptive()){
+   String raw=ordinary.get(0),joined=raw.replace(" ","");
+   if(!joined.equals(raw)&&joined.length()>=3&&joined.length()<=80&&!raw.matches(".*[0-9].*"))terms.add(joined);
+  }
+  terms.addAll(ordinary);return new ArrayList<>(terms);
  }
  private static int distance(String a,String b){
   int[] d=new int[b.length()+1];for(int j=0;j<d.length;j++)d[j]=j;
@@ -129,6 +170,7 @@ final class MovieSuggestions {
   final String hint,explicit,prefix,full,compactPrefix;
   final ShareImport.LiveMatcher matcher;
   final boolean numericPrefix;
+  final Set<String> spacingPrefix,spacingFull;
   final SearchIntelligence.Intent intent;
   final Query titleQuery;
   Query(String input){this(input,true);}
@@ -138,12 +180,13 @@ final class MovieSuggestions {
    explicit=yearSuffix.find()?yearSuffix.group(1):"";
    prefix=hint.isEmpty()?"":searchKey(ShareImport.catalogQuery(hint));
    full=searchKey(hint);compactPrefix=prefix.replace(" ","");numericPrefix=prefix.matches(".*\\d.*");matcher=new ShareImport.LiveMatcher(hint);
+   spacingPrefix=spacingKeys(ShareImport.catalogQuery(hint));spacingFull=spacingKeys(hint);
    intent=interpret?SearchIntelligence.parse(hint):new SearchIntelligence.Intent(hint,hint,"","");
    titleQuery=interpret&&!intent.title.isEmpty()&&!intent.title.equals(hint)?new Query(intent.title,false):null;
   }
   int score(Option option){
    if(!option.valid()||hint.isEmpty())return 0;
-   if(!explicit.isEmpty()&&!explicit.equals(option.year)&&!option.normalizedTitle.equals(full))return 0;
+   if(!explicit.isEmpty()&&!explicit.equals(option.year)&&!option.normalizedTitle.equals(full)&&Collections.disjoint(spacingFull,option.spacingKeys))return 0;
    int literal=coreScore(option);
    if(literal>=350)return literal; // literal title beats accidental interpretation
    int interpreted=titleQuery==null?literal:titleQuery.coreScore(option);
@@ -153,6 +196,9 @@ final class MovieSuggestions {
   }
   int coreScore(Option option){
    int best=scoreTitle(option.normalizedTitle,option.matchProfile,option.year);
+   if(!Collections.disjoint(spacingFull,option.spacingKeys)||(!explicit.isEmpty()&&explicit.equals(option.year)&&!Collections.disjoint(spacingPrefix,option.spacingKeys)))best=Math.max(best,365);
+   else if(!Collections.disjoint(spacingPrefix,option.spacingKeys))best=Math.max(best,355);
+   else if(!numericPrefix)for(String q:spacingPrefix)if(q.length()>=3)for(String k:option.spacingKeys)if(k.startsWith(q))best=Math.max(best,155);
    for(int i=0;i<option.aliasProfiles.size();i++)best=Math.max(best,Math.min(390,scoreTitle(option.normalizedAliases.get(i),option.aliasProfiles.get(i),option.year)));
    return best;
   }
@@ -254,7 +300,7 @@ final class MovieSuggestions {
   if(terms.isEmpty())return terms;
   LinkedHashSet<String> ordered=new LinkedHashSet<>();
   String primary=terms.get(0);
-  String raw=ShareImport.catalogQuery(input.trim()).toLowerCase(Locale.ROOT).replaceFirst("(?i)^(?:the|a|an) ","");
+  String raw=ShareImport.catalogQuery(hint).toLowerCase(Locale.ROOT).replaceFirst("(?i)^(?:the|a|an) ","");
   ordered.add(raw);
   if(fractionKey(raw).contains("oneandhalf")){
    String stem=fractionKey(raw).replace("oneandhalf","").trim();
@@ -293,6 +339,7 @@ final class MovieSuggestions {
    selected.add(stem+" 1½");selected.add(stem+" 1 1/2");selected.add(stem);
   }else if(raw.contains(" ")){
    String[] parts=raw.split(" ");
+   if(parts.length>=2&&Arrays.stream(parts).anyMatch(p->p.length()<=2)&&!raw.matches(".*\\d.*"))selected.add(raw.replace(" ",""));
    List<String> reversed=Arrays.asList(parts.clone());Collections.reverse(reversed);
    // Prefer the full phrase and one permutation over broad single-word searches.
    selected.add(String.join(" ",reversed));

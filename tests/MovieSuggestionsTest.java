@@ -56,6 +56,20 @@ public final class MovieSuggestionsTest {
    check(!ranked.isEmpty()&&ranked.get(0).imdb.equals(half.imdb),"correct identity: "+q);
    check(ranked.get(0).link.contains("rottentomatoes.com"),"independent verified metadata source survives merge");
   }
+  MovieSuggestions.Option superman=movie("Superman","1978","tt0078346");
+  MovieSuggestions.Option btf=movie("Back to the Future","1985","tt0088763");
+  List<MovieSuggestions.Option> spacingPool=Arrays.asList(half,aliased,superman,btf,matrix,wonder,reloaded);
+  for(String q:Arrays.asList("lionking1/2","li on ki ng 1/2","thelionking1½","  lion   king   1/2  ")){
+   check(MovieSuggestions.rank(q,spacingPool,12).get(0).imdb.equals(half.imdb),"spacing tolerant fractional title: "+q);
+  }
+  for(String q:Arrays.asList("super man","su per man","s u p e r m a n"))check(MovieSuggestions.rank(q,spacingPool,12).get(0).imdb.equals(superman.imdb),"split title "+q);
+  for(String q:Arrays.asList("backtothefuture","back to thefu ture","back  to  the future","backtothefut"))check(MovieSuggestions.rank(q,spacingPool,12).get(0).imdb.equals(btf.imdb),"compact title or partial "+q);
+  check(MovieSuggestions.rank("thematrix",spacingPool,12).get(0).imdb.equals(matrix.imdb),"joined leading article");
+  check(MovieSuggestions.rank("wonderwoman 1984",spacingPool,12).get(0).imdb.equals(wonder.imdb),"joined numeric title");
+  check(MovieSuggestions.rank("thematrix 2003",spacingPool,12).stream().noneMatch(o->o.imdb.equals(matrix.imdb)),"wrong year stays excluded");
+  check(MovieSuggestions.providerTerms("super man",spacingPool).get(0).equals("Superman"),"verified canonical provider query");
+  check(MovieSuggestions.providerTerms("super man",Collections.emptyList()).get(1).equals("superman"),"joined provider fallback without local record");
+  check(MovieSuggestions.spacingQueryKeys("li on king 1/2").contains("lionkingoneandhalf"),"joined index includes fractional title");
   check(MovieSuggestions.providerTerms("l").size()==1,"one-character search uses only one exact query");
   check(MovieSuggestions.providerTerms("lion king").contains("lion king 1½")&&MovieSuggestions.providerTerms("lion king").size()<=6,"bounded franchise probes retain fractional sequels");
   check(MovieSuggestions.providerTerms("lion king 1/2").contains("lion king 1½"),"fractional query has canonical alternate");
