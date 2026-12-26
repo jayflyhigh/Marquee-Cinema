@@ -5,7 +5,7 @@ import java.util.*;
 /** Shared live-search ranking, deduplication and caching. Unlike automatic
  * import, ambiguous matches are useful here: the user chooses the identity. */
 final class MovieSuggestions {
- static final int LIMIT=12;
+ static final int LIMIT=Integer.MAX_VALUE;
  static final long DEBOUNCE_MS=260;
  private MovieSuggestions(){}
 
@@ -39,28 +39,34 @@ final class MovieSuggestions {
 
  static String hint(String input){
   String value=input==null?"":input.trim();
-  if(value.isEmpty()||value.length()>120||!ShareImport.url(value).isEmpty())return "";
+  if(value.isEmpty()||!ShareImport.url(value).isEmpty())return "";
   String url=ShareImport.typedSearch(value);
   return ShareImport.fallback(url,url);
  }
  static String key(String input){
   return input==null?"":input.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+"," ").replaceFirst("^(?:the|a|an) ","");
  }
- static boolean online(String input){return key(input).length()>=2&&!hint(input).isEmpty();}
+ static boolean online(String input){return key(input).length()>=1&&!hint(input).isEmpty();}
+ private static String fractionKey(String value){
+  return value.replaceAll("(?i)1\\s*1\\s*[/⁄]\\s*2|1\\s*½|1\\s*[/⁄]\\s*2|1\\.5|1\\s+half|one and a half"," oneandhalf ").replace("½"," oneandhalf ");
+ }
+ private static String searchKey(String value){
+  return PosterSearch.metadataTitleKey(fractionKey(value));
+ }
  private static final class Query {
   final String hint,explicit,prefix,full;
   Query(String input){
    hint=MovieSuggestions.hint(input);
    String typed=hint.isEmpty()?"":ShareImport.typedSearch(input.trim());
    explicit=hint.isEmpty()?"":ShareImport.year(typed,typed);
-   prefix=hint.isEmpty()?"":PosterSearch.metadataTitleKey(ShareImport.catalogQuery(hint));
-   full=PosterSearch.metadataTitleKey(hint);
+   prefix=hint.isEmpty()?"":searchKey(ShareImport.catalogQuery(hint));
+   full=searchKey(hint);
   }
   int score(Option option){
    if(!option.valid()||hint.isEmpty())return 0;
    if(!explicit.isEmpty()&&!explicit.equals(option.year))return 0;
-   if(!ShareImport.compatibleRelease(hint,option.title,option.year))return 0;
-   String title=PosterSearch.metadataTitleKey(option.title);
+   String title=searchKey(option.title);
+   if(title.equals(prefix)||title.equals(full))return 250;
    if(prefix.isEmpty()||title.isEmpty())return 0;
    // Exact matches and release qualifiers take precedence over prefixes.
    if(title.equals(prefix)||title.equals(full)){
@@ -106,8 +112,6 @@ final class MovieSuggestions {
   }
   // If the catalog has literal prefix/title matches, hide weak typo-only
   // alternatives. This keeps e.g. "matrix re" focused on its sequels.
-  boolean direct=false;for(Scored item:result)if(item.score>=145){direct=true;break;}
-  if(direct)result.removeIf(item->item.score<145);
   // TimSort is stable: within equal scores and provider priority retain
   // catalog relevance order, so the best-known version stays near the top.
   result.sort((a,b)->{
@@ -126,6 +130,12 @@ final class MovieSuggestions {
   if(terms.isEmpty())return terms;
   LinkedHashSet<String> ordered=new LinkedHashSet<>();
   String primary=terms.get(0);ordered.add(primary);
+  String raw=ShareImport.catalogQuery(input.trim()).replaceFirst("(?i)^(?:the|a|an) ","");
+  ordered.add(raw);
+  if(fractionKey(raw).contains("oneandhalf")){
+   String stem=fractionKey(raw).replace("oneandhalf","").trim();
+   ordered.add(stem+" 1½");ordered.add(stem+" 1 1/2");ordered.add(stem+" 1.5");ordered.add(stem);
+  }
   // For a misspelling, a short prefix can recover real catalog records.
   String first=primary.split(" ")[0];
   if(first.length()>=5)ordered.add(first.substring(0,4));
