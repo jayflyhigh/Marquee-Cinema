@@ -6,7 +6,9 @@ import java.util.*;
  * import, ambiguous matches are useful here: the user chooses the identity. */
 final class MovieSuggestions {
  static final int LIMIT=Integer.MAX_VALUE;
- static final long DEBOUNCE_MS=260;
+ static final long DEBOUNCE_MS=250;
+ static final long UI_BATCH_MS=80;
+ static final int INDEX_CAPACITY=600;
  private MovieSuggestions(){}
 
  static final class Option {
@@ -14,6 +16,12 @@ final class MovieSuggestions {
   final MovieDetails details;
   final int priority;
   final List<String> aliases;
+  final String normalizedTitle,identityTitle,imdbId,tmdbId;
+  final boolean valid;
+  final List<String> identityKeys;
+  final ShareImport.MatchProfile matchProfile;
+  final List<ShareImport.MatchProfile> aliasProfiles;
+  final List<String> normalizedAliases;
   Option(String title,String year,String imdb,String tmdb,String link,String poster,MovieDetails details,int priority){
    this(title,year,imdb,tmdb,link,poster,"",details,priority);
   }
@@ -24,16 +32,32 @@ final class MovieSuggestions {
    this.aliases=Collections.unmodifiableList(new ArrayList<>(aliases));
    this.title=title;this.year=year;this.imdb=imdb;this.tmdb=tmdb;this.link=link;this.poster=poster;this.localPoster=localPoster;
    this.details=details;this.priority=priority;
+   normalizedTitle=searchKey(title);identityTitle=PosterSearch.metadataTitleKey(title);
+   matchProfile=new ShareImport.MatchProfile(title);
+   List<ShareImport.MatchProfile> profiles=new ArrayList<>();
+   List<String> normalized=new ArrayList<>();
+   for(String alias:this.aliases){profiles.add(new ShareImport.MatchProfile(alias));normalized.add(searchKey(alias));}
+   aliasProfiles=Collections.unmodifiableList(profiles);normalizedAliases=Collections.unmodifiableList(normalized);
+   imdbId=ScreeningIdentity.mediaId(imdb);tmdbId=ScreeningIdentity.mediaId(tmdb);
+   valid=!title.trim().isEmpty()&&title.length()<=180&&year.matches("(?:18|19|20)\\d{2}");
+   List<String> keys=new ArrayList<>(3);
+   keys.add("title:"+identityTitle+":"+year);
+   if(!imdbId.isEmpty())keys.add(imdbId+":"+year);
+   if(!tmdbId.isEmpty())keys.add(tmdbId+":"+year);
+   identityKeys=Collections.unmodifiableList(keys);
   }
   static Option imdb(ShareImport.Film film){
    String link="https://www.imdb.com/title/"+film.id+"/";
    return new Option(film.title,film.year,link,"",link,film.poster,new MovieDetails("","","","",film.year),4);
   }
-  boolean valid(){return !title.trim().isEmpty()&&title.length()<=180&&year.matches("(?:18|19|20)\\d{2}");}
+  boolean valid(){return valid;}
   boolean same(Option other){
-   return CatalogMetadata.sameFilm(title,year,imdb,tmdb,other.title,other.year,other.imdb,other.tmdb);
+   if(!year.equals(other.year))return false;
+   if(!imdbId.isEmpty()&&!other.imdbId.isEmpty()&&!imdbId.equals(other.imdbId)||!tmdbId.isEmpty()&&!other.tmdbId.isEmpty()&&!tmdbId.equals(other.tmdbId))return false;
+   return !imdbId.isEmpty()&&imdbId.equals(other.imdbId)||!tmdbId.isEmpty()&&tmdbId.equals(other.tmdbId)||!identityTitle.isEmpty()&&identityTitle.equals(other.identityTitle);
   }
   Option merge(Option other){
+   if(this==other||sameRecord(other))return this;
    Option primary=priority>=other.priority?this:other,secondary=primary==this?other:this;
    String imdb=first(primary.imdb,secondary.imdb),tmdb=first(primary.tmdb,secondary.tmdb);
    String link=first(primary.link,secondary.link);
@@ -43,7 +67,16 @@ final class MovieSuggestions {
    if(MovieTitle.host(primary.link).equals("www.rottentomatoes.com"))link=primary.link;
    LinkedHashSet<String> aliases=new LinkedHashSet<>(primary.aliases);aliases.addAll(secondary.aliases);
    if(!primary.title.equals(secondary.title))aliases.add(secondary.title);
-   return new Option(primary.title,primary.year,imdb,tmdb,link,first(primary.poster,secondary.poster),first(primary.localPoster,secondary.localPoster),primary.details.fillVerified(secondary.details),primary.priority,aliases);
+   String poster=first(primary.poster,secondary.poster),localPoster=first(primary.localPoster,secondary.localPoster);
+   MovieDetails details=primary.details.fillVerified(secondary.details);
+   if(imdb.equals(primary.imdb)&&tmdb.equals(primary.tmdb)&&link.equals(primary.link)&&poster.equals(primary.poster)&&localPoster.equals(primary.localPoster)&&details.sameAs(primary.details)&&aliases.size()==primary.aliases.size())return primary;
+   return new Option(primary.title,primary.year,imdb,tmdb,link,poster,localPoster,details,primary.priority,aliases);
+  }
+  boolean sameRecord(Option o){
+   return priority==o.priority&&title.equals(o.title)&&year.equals(o.year)&&imdb.equals(o.imdb)&&tmdb.equals(o.tmdb)&&link.equals(o.link)&&poster.equals(o.poster)&&localPoster.equals(o.localPoster)&&aliases.equals(o.aliases)&&details.sameAs(o.details);
+  }
+  boolean sameVisual(Option o){
+   return title.equals(o.title)&&year.equals(o.year)&&poster.equals(o.poster)&&localPoster.equals(o.localPoster)&&imdbId.equals(o.imdbId)&&tmdbId.equals(o.tmdbId);
   }
   private static String first(String a,String b){return a.isEmpty()?b:a;}
  }
@@ -71,67 +104,68 @@ final class MovieSuggestions {
  private static boolean unordered(String query,String title){
   String[] words=title.split(" ");boolean[] used=new boolean[words.length];
   for(String q:query.split(" ")){
-   if(q.matches("the|a|an|and|of|to"))continue;
+   if(q.equals("the")||q.equals("a")||q.equals("an")||q.equals("and")||q.equals("of")||q.equals("to"))continue;
+   int allowed=q.matches(".*\\d.*")?0:q.length()>=5?2:q.length()>=3?1:0;
    int best=-1,cost=999;
    for(int i=0;i<words.length;i++)if(!used[i]){
-    int n=distance(q,words[i]);if(words[i].startsWith(q)&&q.length()>=3)n=0;
-    if(n<cost){cost=n;best=i;}
+    int n;
+    if(words[i].equals(q)||words[i].startsWith(q)&&q.length()>=3)n=0;
+    else if(Math.abs(q.length()-words[i].length())>allowed)continue;
+    else n=distance(q,words[i]);
+    if(n<cost){cost=n;best=i;if(cost==0)break;}
    }
-   if(best<0||cost>(q.matches(".*\\d.*")?0:q.length()>=5?2:q.length()>=3?1:0))return false;
+   if(best<0||cost>allowed)return false;
    used[best]=true;
   }
   return true;
  }
  private static final class Query {
-  final String hint,explicit,prefix,full;
+  final String hint,explicit,prefix,full,compactPrefix;
+  final ShareImport.LiveMatcher matcher;
+  final boolean numericPrefix;
   Query(String input){
    hint=MovieSuggestions.hint(input);
-   String typed=hint.isEmpty()?"":ShareImport.typedSearch(input.trim());
    java.util.regex.Matcher yearSuffix=java.util.regex.Pattern.compile("\\s+((?:19|20)\\d{2})$").matcher(hint);
    explicit=yearSuffix.find()?yearSuffix.group(1):"";
    prefix=hint.isEmpty()?"":searchKey(ShareImport.catalogQuery(hint));
-   full=searchKey(hint);
+   full=searchKey(hint);compactPrefix=prefix.replace(" ","");numericPrefix=prefix.matches(".*\\d.*");matcher=new ShareImport.LiveMatcher(hint);
   }
   int score(Option option){
    if(!option.valid()||hint.isEmpty())return 0;
-   int best=scoreTitle(option.title,option.year);
-   for(String alias:option.aliases)best=Math.max(best,Math.min(390,scoreTitle(alias,option.year)));
+   int best=scoreTitle(option.normalizedTitle,option.matchProfile,option.year);
+   for(int i=0;i<option.aliasProfiles.size();i++)best=Math.max(best,Math.min(390,scoreTitle(option.normalizedAliases.get(i),option.aliasProfiles.get(i),option.year)));
    return best;
   }
-  int scoreTitle(String name,String year){
-   String title=searchKey(name);
+  int scoreTitle(String title,ShareImport.MatchProfile profile,String year){
    if(!explicit.isEmpty()&&!explicit.equals(year)&&!title.equals(full))return 0;
    if(title.equals(full))return 400;
    if(title.equals(prefix))return 350;
-   if(prefix.replace(" ","").equals(title.replace(" ","")))return 330;
-   if(prefix.length()>=4&&distance(prefix,title)<=Math.max(1,prefix.length()/6)&&!prefix.matches(".*\\d.*"))return 290;
-   if(prefix.length()>=3&&unordered(prefix,title)&&unordered(title,prefix))return 280;
-   if(title.equals(prefix)||title.equals(full)){
-    if(fractionKey(name).contains("oneandhalf"))return 250;
+   if(compactPrefix.equals(title.replace(" ","")))return 330;
+   if(prefix.length()<3){
+    if(prefix.isEmpty()||title.isEmpty())return 0;
+    return title.startsWith(prefix)?155:(" "+title).contains(" "+prefix)?145:0;
    }
+   if(prefix.length()>=4&&Math.abs(prefix.length()-title.length())<=Math.max(1,prefix.length()/6)&&!numericPrefix&&distance(prefix,title)<=Math.max(1,prefix.length()/6))return 290;
+   boolean unorderedMatch=prefix.length()>=3&&unordered(prefix,title);
+   if(unorderedMatch&&unordered(title,prefix))return 280;
    if(prefix.contains("oneandhalf")&&title.contains("oneandhalf")&&title.replace("oneandhalf","").trim().equals(prefix.replace("oneandhalf","").trim()))return 250;
    // Live discovery is not automatic import: related franchise titles are selectable.
    if(!prefix.isEmpty()&&(title.equals(prefix)||title.startsWith(prefix+" ")||(" "+title+" ").contains(" "+prefix+" ")))return title.equals(prefix)?250:155;
    if(prefix.isEmpty()||title.isEmpty())return 0;
-   // Exact matches and release qualifiers take precedence over prefixes.
-   if(title.equals(prefix)||title.equals(full)){
-    int quality=ShareImport.matchQuality(hint,name,year);
-    if(quality>=100)return quality+100;
-   }
    // Prefix and word-prefix matches include sequels as suggestions, without
    // relaxing the stricter identity checks during automatic import.
    if(title.startsWith(prefix))return 155;
    if((" "+title).contains(" "+prefix))return 145;
-   int quality=ShareImport.matchQuality(hint,name,year);
+   int quality=matcher.score(profile,year);
    if(quality>=100)return quality+100;
    if(quality>=70)return quality;
    // A typo in a franchise name still surfaces its sequel titles.
-   if(prefix.length()>=4&&!prefix.contains(" ")&&!prefix.matches(".*\\d.*")){
+   if(prefix.length()>=4&&!prefix.contains(" ")&&!numericPrefix){
     for(String word:title.split(" "))
-     if(ShareImport.matchQuality(prefix,word,year)>=70)return 60;
+     if(ShareImport.liveWordQuality(prefix,word)>=70)return 60;
    }
-   if(prefix.length()>=3&&unordered(prefix,title))return 65;
-   if(prefix.replace(" ","").equals(title.replace(" ","")))return 140;
+   if(unorderedMatch)return 65;
+   
    return 0;
   }
  }
@@ -140,36 +174,45 @@ final class MovieSuggestions {
   final Option option;final int score;
   Scored(Option option,int score){this.option=option;this.score=score;}
  }
- private static List<String> identityKeys(Option option){
-  List<String> keys=new ArrayList<>();
-  keys.add("title:"+PosterSearch.metadataTitleKey(option.title)+":"+option.year);
-  for(String url:new String[]{option.imdb,option.tmdb}){
-   String id=ScreeningIdentity.mediaId(url);if(!id.isEmpty())keys.add(id+":"+option.year);
+ /** Incremental, insertion-ordered identity index. Only genuinely new or
+  * enriched records are merged; duplicate provider responses cost O(1). */
+ static final class Catalog {
+  private final List<Option> unique=new ArrayList<>();
+  private final Map<String,List<Integer>> byIdentity=new HashMap<>();
+  void addAll(Collection<Option> candidates){
+   for(Option option:candidates){
+    if(Thread.currentThread().isInterrupted())return;
+    if(option==null||!option.valid())continue;
+    int index=-1;
+    for(String identity:option.identityKeys){
+     List<Integer> rows=byIdentity.get(identity);if(rows==null)continue;
+     for(int row:rows)if(unique.get(row).same(option)){index=row;break;}
+     if(index>=0)break;
+    }
+    if(index<0){index=unique.size();unique.add(option);}
+    else {
+     Option previous=unique.get(index),merged=previous.merge(option);
+     if(previous==merged)continue;
+     unique.set(index,merged);
+    }
+    for(String identity:unique.get(index).identityKeys){
+     List<Integer> rows=byIdentity.computeIfAbsent(identity,k->new ArrayList<>());
+     if(!rows.contains(index))rows.add(index);
+    }
+   }
   }
-  return keys;
+  List<Option> snapshot(){return new ArrayList<>(unique);}
+  List<Option> rank(String input,int limit){return rankUnique(input,unique,limit);}
  }
  static List<Option> rank(String input,Collection<Option> candidates,int limit){
+  Catalog catalog=new Catalog();catalog.addAll(candidates);
+  return catalog.rank(input,limit);
+ }
+ static List<Option> rankUnique(String input,Collection<Option> unique,int limit){
   Query query=new Query(input);
   if(query.hint.isEmpty()||limit<=0)return Collections.emptyList();
-  List<Option> unique=new ArrayList<>();
-  Map<String,List<Integer>> byIdentity=new HashMap<>();
-  for(Option option:candidates){
-   if(option==null||!option.valid())continue;
-   LinkedHashSet<Integer> matches=new LinkedHashSet<>();
-   for(String identity:identityKeys(option)){
-    List<Integer> rows=byIdentity.get(identity);if(rows!=null)matches.addAll(rows);
-   }
-   int index=-1;
-   for(int row:matches)if(unique.get(row).same(option)){index=row;break;}
-   if(index<0){index=unique.size();unique.add(option);}
-   else unique.set(index,unique.get(index).merge(option));
-   for(String identity:identityKeys(unique.get(index))){
-    List<Integer> rows=byIdentity.computeIfAbsent(identity,k->new ArrayList<>());
-    if(!rows.contains(index))rows.add(index);
-   }
-  }
   List<Scored> result=new ArrayList<>();
-  for(Option option:unique){int score=query.score(option);if(score>0)result.add(new Scored(option,score));}
+  for(Option option:unique){if(Thread.currentThread().isInterrupted())return Collections.emptyList();int score=query.score(option);if(score>0)result.add(new Scored(option,score));}
   // Keep literal matches first, with weaker related matches below.
   // TimSort is stable: within equal scores and provider priority retain
   // catalog relevance order, so the best-known version stays near the top.
@@ -214,30 +257,81 @@ final class MovieSuggestions {
   return new ArrayList<>(ordered);
  }
 
+ /** Primary query first; extra probes are deliberately bounded so a
+  * single keystroke cannot fan out into dozens of near-identical requests. */
+ static List<String> providerTerms(String input){
+  List<String> all=terms(input);if(all.isEmpty())return all;
+  String raw=all.get(0);
+  LinkedHashSet<String> selected=new LinkedHashSet<>();
+  selected.add(raw);
+  if(raw.length()<2)return new ArrayList<>(selected);
+  boolean fraction=fractionKey(raw).contains("oneandhalf");
+  if(fraction){
+   String stem=fractionKey(raw).replace("oneandhalf","").replaceAll(" +"," ").trim();
+   selected.add(stem+" 1½");selected.add(stem+" 1 1/2");selected.add(stem);
+  }else if(raw.contains(" ")){
+   String[] parts=raw.split(" ");
+   List<String> reversed=Arrays.asList(parts.clone());Collections.reverse(reversed);
+   // Prefer the full phrase and one permutation over broad single-word searches.
+   selected.add(String.join(" ",reversed));
+   String first=parts[0],last=parts[parts.length-1];
+   if(first.length()>=4&&!first.matches(".*\\d.*"))selected.add(first);
+   if(last.length()>=4&&!last.matches(".*\\d.*"))selected.add(last);
+   if(!raw.matches(".*\\d.*")){selected.add(raw+" 1½");selected.add(raw+" 2");}
+  }else {
+   for(String term:all)if(term.length()>=2&&!term.startsWith("the ")&&!term.startsWith("a ")&&!term.startsWith("an "))selected.add(term);
+  }
+  return new ArrayList<>(selected);
+ }
+
  /** Store only recent catalog candidates; exact queries can return without
   * another request, and prefixes can filter prior verified records instantly. */
  static final class Cache{
-  private static final long TTL=5*60*1000L;
-  private final LinkedHashMap<String,Cached> entries=new LinkedHashMap<String,Cached>(32,.75f,true){
-   @Override protected boolean removeEldestEntry(Map.Entry<String,Cached> entry){return size()>32;}
+  private static final long TTL=5*60*1000L,FRESH=60*1000L;
+  private final LinkedHashMap<String,Cached> entries=new LinkedHashMap<String,Cached>(16,.75f,true){
+   @Override protected boolean removeEldestEntry(Map.Entry<String,Cached> entry){return size()>16;}
   };
+  private List<Option> snapshot=Collections.emptyList();
+  private long revision=0,snapshotRevision=-1;
   private static final class Cached {
    final List<Option> options;
    final long expiry=System.currentTimeMillis()+TTL;
-   Cached(Collection<Option> options){this.options=new ArrayList<>(options);}
+   final long completeUntil;
+   Cached(Collection<Option> options,boolean complete){this.options=new ArrayList<>(options);completeUntil=complete?System.currentTimeMillis()+FRESH:0;}
   }
-  private void prune(){entries.values().removeIf(c->c.expiry<System.currentTimeMillis());}
+  private void prune(){if(entries.values().removeIf(c->c.expiry<System.currentTimeMillis()))revision++;}
   synchronized List<Option> exact(String input){
    prune();Cached c=entries.get(key(input));
    return c==null?null:new ArrayList<>(c.options);
   }
-  synchronized List<Option> recent(String input){
-   prune();List<Option> pool=new ArrayList<>();
-   for(Cached c:entries.values())pool.addAll(c.options);
-   return rank(input,pool,LIMIT);
+  synchronized boolean fresh(String input){
+   prune();Cached c=entries.get(key(input));return c!=null&&c.completeUntil>System.currentTimeMillis();
   }
-  synchronized void put(String input,Collection<Option> options){
-   if(!options.isEmpty())entries.put(key(input),new Cached(options));
+  List<Option> candidates(){
+   List<Option> pool=new ArrayList<>();long version;
+   synchronized(this){
+    prune();if(snapshotRevision==revision)return snapshot;
+    version=revision;for(Cached c:entries.values())pool.addAll(c.options);
+   }
+   Catalog catalog=new Catalog();catalog.addAll(pool);
+   List<Option> result=Collections.unmodifiableList(catalog.snapshot());
+   synchronized(this){if(!Thread.currentThread().isInterrupted()&&revision==version){snapshot=result;snapshotRevision=version;}}
+   return result;
   }
+  List<Option> recent(String input){return rankUnique(input,candidates(),LIMIT);}
+  void put(String input,Collection<Option> options){put(input,options,false);}
+  synchronized void put(String input,Collection<Option> options,boolean complete){
+   if(options.isEmpty())return;
+   String k=key(input);Cached old=entries.get(k);
+   if(old!=null&&sameResults(old.options,options)&&(!complete||old.completeUntil>System.currentTimeMillis()))return;
+   entries.put(k,new Cached(options,complete));revision++;
+  }
+ }
+ static boolean sameResults(List<Option> a,Collection<Option> b){
+  if(a.size()!=b.size())return false;Iterator<Option> it=b.iterator();
+  for(Option option:a){Option other=it.next();if(option!=other&&!option.sameRecord(other))return false;}return true;
+ }
+ static boolean sameVisuals(List<Option> a,List<Option> b){
+  if(a.size()!=b.size())return false;for(int i=0;i<a.size();i++)if(!a.get(i).sameVisual(b.get(i)))return false;return true;
  }
 }

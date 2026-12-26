@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
  private boolean lastExactPermission,notificationPromptActive=false,backupBusy=false;
  private Dialog genreMenu;private GenreAdapter genreAdapter;
  private MovieSearchSheet movieSearch;
- private final ExecutorService suggestionPool=Executors.newFixedThreadPool(2);
+ private final ThreadPoolExecutor suggestionPool=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new LinkedBlockingQueue<>());
  private final SuggestionPosterLoader suggestionPosters=new SuggestionPosterLoader();
  private final ExecutorService pool=Executors.newFixedThreadPool(3);
  private final ExecutorService artPool=Executors.newFixedThreadPool(3);
@@ -59,13 +59,13 @@ public class MainActivity extends Activity {
   clockHandler.postDelayed(this,needs&&!metadataRetry.exhausted(metadataKey(target))?1000:10000);
  }};
  @Override public void onCreate(Bundle state){
-  super.onCreate(state);SafeArea.configure(getWindow());getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);prefs=getSharedPreferences("marquee",MODE_PRIVATE);load();homePosition=prefs.getInt("homePosition",0);homeOffset=prefs.getInt("homeOffset",0);homeGenre=activeGenre;if(state==null)state=restoreDraft();
+  super.onCreate(state);SafeArea.configure(getWindow());getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);prefs=getSharedPreferences("marquee",MODE_PRIVATE);load();suggestionPool.submit(()->new Importer(MainActivity.this).warmSearchCatalog());homePosition=prefs.getInt("homePosition",0);homeOffset=prefs.getInt("homeOffset",0);homeGenre=activeGenre;if(state==null)state=restoreDraft();
   pendingReminderId=state==null?"":state.getString("pendingReminderId","");metadataFollowId=state==null?"":state.getString("metadataFollowId","");lastExactPermission=MovieReminders.exactAllowed(this);scheduleCleanup();
   if(state!=null&&state.containsKey("receiptId")){Movie saved=savedById(state.getString("receiptId",""));if(saved!=null){receiptScroll=state.getInt("receiptScroll",0);renderReceipt(saved);return;}}
   if(state!=null&&state.containsKey("draft"))try{returnReceiptId=state.getString("returnReceiptId","");draft=new Movie(new JSONObject(state.getString("draft")));day=LocalDate.parse(state.getString("day"));if(day.isBefore(LocalDate.now()))day=LocalDate.now();location=state.getString("location",LocationChoices.first(locations));selectedMinute=state.getInt("minute",-1);showPm=state.getBoolean("showPm",Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now()));counts=state.getIntArray("counts");if(counts==null)counts=new int[]{0,0,0};showScroll=state.getInt("scroll",0);pendingImage="poster";requestArtwork(draft,false);if("tickets".equals(state.getString("stage"))&&selectedMinute>=0)tickets();else showtimes();handleIntent(getIntent());return;}catch(Exception ignored){}
   String pending=prefs.getString("pendingImport","");if(!pending.isEmpty()&&!Intent.ACTION_SEND.equals(getIntent().getAction())&&!Intent.ACTION_SEND_MULTIPLE.equals(getIntent().getAction())){importMovie(pending);return;}home();handleIntent(getIntent());
  }
- @Override protected void onResume(){super.onResume();foreground=true;if(movieSearch!=null)movieSearch.refresh();clockHandler.removeCallbacks(metadataRetryTick);clockHandler.post(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);clockHandler.postDelayed(clockRefresh,1000);
+ @Override protected void onResume(){super.onResume();foreground=true;if(movieSearch!=null){movieSearch.adapter.notifyDataSetChanged();movieSearch.refresh();}clockHandler.removeCallbacks(metadataRetryTick);clockHandler.post(metadataRetryTick);clockHandler.removeCallbacks(clockRefresh);clockHandler.postDelayed(clockRefresh,1000);
   boolean exact=MovieReminders.exactAllowed(this);boolean unchanged=exact==lastExactPermission;lastExactPermission=exact;pool.submit(()->MovieReminders.rebuild(getApplicationContext(),unchanged));
   clockHandler.postDelayed(()->{if("home".equals(stage)&&pendingReminderId.isEmpty())maybePromptReminderAccess();},350);
  }
@@ -289,9 +289,38 @@ public class MainActivity extends Activity {
   final TextView status;
   final SuggestionAdapter adapter;
   final boolean failed;
-  Runnable pending;Future<?> job;int generation;
+  Runnable pending;Future<?> localJob,job;int generation,visibleGeneration=-1;
+  SearchRun activeRun;
+  // Snapshot only cheap field references on the UI thread. Construct and rank
+  // the option records in the search worker, not in the TextWatcher.
+  final class SavedSearchRecord {
+   final String title,release,imdb,tmdb,link,poster;
+   SavedSearchRecord(Movie movie){title=movie.title;release=movie.release;imdb=movie.imdbUrl;tmdb=movie.tmdbUrl;link=movie.link;poster=movie.poster;}
+  }
+  final List<SavedSearchRecord> savedSnapshot=new ArrayList<>();
+  List<MovieSuggestions.Option> savedOptions;
+  private final class SearchRun {
+   final int version;final String input;
+   List<MovieSuggestions.Option> local=Collections.emptyList();
+   private List<MovieSuggestions.Option> latest;
+   private boolean loading,scheduled,cancelled,published;
+   final Runnable deliver=this::deliverLatest;
+   private void deliverLatest(){
+    List<MovieSuggestions.Option> rows;boolean busy;
+    synchronized(this){scheduled=false;if(cancelled)return;rows=latest;busy=loading;}
+    if(current(version))render(input,rows,busy,version);
+   }
+   SearchRun(int version,String input){this.version=version;this.input=input;}
+   synchronized void publish(List<MovieSuggestions.Option> options,boolean busy){
+    if(cancelled||Thread.currentThread().isInterrupted())return;
+    latest=options;loading=busy;
+    if(!scheduled){scheduled=true;clockHandler.postDelayed(deliver,published?MovieSuggestions.UI_BATCH_MS:0);published=true;}
+   }
+   synchronized void cancel(){cancelled=true;latest=null;clockHandler.removeCallbacks(deliver);}
+  }
   MovieSearchSheet(String initial,boolean failed){
    this.failed=failed;
+   for(Movie movie:movies)savedSnapshot.add(new SavedSearchRecord(movie));
    dialog=new Dialog(MainActivity.this,com.jayflyhigh.marquee.cinema.R.style.AppTheme);
    dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
    FrameLayout container=new FrameLayout(MainActivity.this);container.setBackgroundColor(BG);
@@ -319,9 +348,10 @@ public class MainActivity extends Activity {
    LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(dp(74),-2);fp.leftMargin=dp(9);footer.addView(find,fp);
    add(screen,footer);
    list.setOnItemClickListener((parent,view,position,id)->{
-    Object tagged=view.getTag();
-    if(tagged instanceof MovieSuggestions.Option&&MovieSuggestions.score(query.getText().toString(),(MovieSuggestions.Option)tagged)>0){
-     MovieSuggestions.Option option=(MovieSuggestions.Option)tagged;dismiss();selectMovieSuggestion(option);
+    // Adapter data may have received metadata-only enrichment without a
+    // redraw. Only rows belonging to the current input can be selected.
+    if(visibleGeneration==generation&&position>=0&&position<adapter.getCount()){
+     MovieSuggestions.Option option=adapter.getItem(position);dismiss();selectMovieSuggestion(option);
     }
    });
    dialog.setContentView(container);dialog.setCanceledOnTouchOutside(false);
@@ -361,7 +391,10 @@ public class MainActivity extends Activity {
   void cancelPending(){
    generation++;
    if(pending!=null){clockHandler.removeCallbacks(pending);pending=null;}
+   if(activeRun!=null){activeRun.cancel();activeRun=null;}
+   if(localJob!=null){localJob.cancel(true);localJob=null;}
    if(job!=null){job.cancel(true);job=null;}
+   suggestionPool.purge();
   }
   boolean current(int version){return movieSearch==this&&dialog.isShowing()&&!isDestroyed()&&!isFinishing()&&version==generation;}
   void submit(){
@@ -369,49 +402,64 @@ public class MainActivity extends Activity {
    if(value.isEmpty()){query.setError("Enter a movie title or link");return;}
    dismiss();importMovie(Importer.findUrl(value).isEmpty()?ShareImport.typedSearch(value):value);
   }
-  List<MovieSuggestions.Option> local(String input){
-   if(MovieSuggestions.hint(input).isEmpty())return Collections.emptyList();
+  // Worker-confined; rebuild once per opened sheet instead of per character.
+  List<MovieSuggestions.Option> savedCatalog(){
+   if(savedOptions!=null)return savedOptions;
    List<MovieSuggestions.Option> candidates=new ArrayList<>();
-   for(Movie saved:movies){
+   for(SavedSearchRecord saved:savedSnapshot){
+    if(Thread.currentThread().isInterrupted())return Collections.emptyList();
     String year=PosterSearch.releaseYear(saved.title,saved.release);
     if(year.isEmpty())continue;
-    candidates.add(new MovieSuggestions.Option(saved.title,year,saved.imdbUrl,saved.tmdbUrl,saved.link,"",saved.poster,new MovieDetails("","","","",year),1));
+    candidates.add(new MovieSuggestions.Option(saved.title,year,saved.imdb,saved.tmdb,saved.link,"",hasImage(saved.poster)?saved.poster:"",new MovieDetails("","","","",year),1));
    }
-   candidates.addAll(Importer.cachedSuggestions(input));
-   return MovieSuggestions.rank(input,candidates,MovieSuggestions.LIMIT);
+   savedOptions=candidates;return savedOptions;
   }
-  void render(String input,List<MovieSuggestions.Option> local,List<MovieSuggestions.Option> remote,boolean loading){
-   List<MovieSuggestions.Option> options=new ArrayList<>(local);options.addAll(remote);
-   adapter.replace(MovieSuggestions.rank(input,options,MovieSuggestions.LIMIT));
-   if(input.isEmpty())status.setText(failed?"Try another word or add the release year.":"Type a movie title to see suggestions.");
-   else if(!Importer.findUrl(input).isEmpty())status.setText("Tap Find to import this link.");
-   else if(!MovieSuggestions.online(input))status.setText(input.length()<2?"Keep typing to see suggestions.":"Tap Find to search for this movie.");
-   else status.setText(loading?"Finding movies…":"No suggestions. Tap Find to search anyway.");
+  void render(String input,List<MovieSuggestions.Option> ranked,boolean loading,int version){
+   visibleGeneration=version;
+   adapter.replace(ranked);
+   String message;
+   if(input.isEmpty())message=failed?"Try another word or add the release year.":"Type a movie title to see suggestions.";
+   else if(!Importer.findUrl(input).isEmpty())message="Tap Find to import this link.";
+   else if(!MovieSuggestions.online(input))message="Tap Find to search for this movie.";
+   else message=loading?"Finding movies…":"No suggestions. Tap Find to search anyway.";
+   if(!message.contentEquals(status.getText()))status.setText(message);
   }
   void refresh(){
    cancelPending();final int version=generation;
    final String input=query.getText().toString().trim();
-   final List<MovieSuggestions.Option> local=local(input);
    final boolean online=MovieSuggestions.online(input);
-   render(input,local,Collections.emptyList(),online);
-   if(!online||!current(version))return;
+   if(!online){render(input,Collections.emptyList(),false,version);return;}
+   if(!current(version))return;
+   // Keep the existing rows until the quick local pass arrives. No expensive
+   // ranking, file I/O, image cancellation or adapter rebuild per keystroke.
+   if(adapter.getCount()==0&&!status.getText().toString().equals("Finding movies…"))status.setText("Finding movies…");
+   final SearchRun run=new SearchRun(version,input);activeRun=run;
+   final Importer importer=new Importer(MainActivity.this);
+   localJob=suggestionPool.submit(()->{
+    try{
+     run.local=importer.localSuggestions(input,savedCatalog());
+     if(!Thread.currentThread().isInterrupted())run.publish(run.local,true);
+    }catch(Exception | LinkageError ignored){}
+   });
    pending=()->{
     pending=null;if(!current(version))return;
     job=suggestionPool.submit(()->{
-     List<MovieSuggestions.Option> found=Collections.emptyList();
-     try{found=new Importer(MainActivity.this).suggest(input,partial->runOnUiThread(()->{
-      if(current(version))render(input,local,partial,true);
-     }));}catch(Exception | LinkageError ignored){}
-     final List<MovieSuggestions.Option> result=found;
-     runOnUiThread(()->{if(current(version)){job=null;render(input,local,result,false);}});
+     List<MovieSuggestions.Option> found=run.local;
+     try{found=importer.suggest(input,run.local,partial->run.publish(partial,true));}
+     catch(Exception | LinkageError ignored){}
+     run.publish(found,false);
     });
    };
-   clockHandler.postDelayed(pending,MovieSuggestions.DEBOUNCE_MS);
+   clockHandler.postDelayed(pending,input.length()==1?450:MovieSuggestions.DEBOUNCE_MS);
   }
   private final class SuggestionAdapter extends BaseAdapter{
    private final List<MovieSuggestions.Option> options=new ArrayList<>();
    void replace(List<MovieSuggestions.Option> next){
-    suggestionPosters.retain(next);options.clear();options.addAll(next);notifyDataSetChanged();
+    // A provider may add a synopsis or ID while titles/posters are unchanged.
+    // Swap the backing records but skip layout, image rebind and list jumps.
+    if(MovieSuggestions.sameVisuals(options,next)){options.clear();options.addAll(next);return;}
+    suggestionPosters.retain(next);
+    options.clear();options.addAll(next);notifyDataSetChanged();
    }
    public int getCount(){return options.size();}
    public MovieSuggestions.Option getItem(int position){return options.get(position);}
@@ -438,14 +486,18 @@ public class MainActivity extends Activity {
     addView(text("›",23,MUTED,false),new LinearLayout.LayoutParams(-2,-2));
    }
    void bind(MovieSuggestions.Option option){
-    title.setText(option.title);year.setText(option.year);setTag(option);setContentDescription(option.title+", "+option.year);
-    String local=hasImage(option.localPoster)?option.localPoster:"",source=local.isEmpty()?SuggestionPoster.thumbnail(option.poster):local;
-    // Rebind only changed images; pending same-URL requests are coalesced.
-    if(!source.equals(boundSource)||image.getDrawable()==null){
+    if(!option.title.contentEquals(title.getText()))title.setText(option.title);
+    if(!option.year.contentEquals(year.getText()))year.setText(option.year);
+    setTag(option);setContentDescription(option.title+", "+option.year);
+    String local=option.localPoster,source=local.isEmpty()?option.poster:local;
+    // Rebind only when the source changes. Repeated provider updates must not
+    // clear an image that's still downloading.
+    if(!source.equals(boundSource)){
      boundSource=source;
+     suggestionPosters.release(image);
      if(!local.isEmpty())imageLoader.load(image,local,dp(46),dp(69));
      else suggestionPosters.load(image,option.poster);
-    }
+    }else if(local.isEmpty()&&image.getDrawable()==null&&!source.isEmpty())suggestionPosters.load(image,option.poster);
    }
   }
  }

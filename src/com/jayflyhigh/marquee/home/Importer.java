@@ -147,84 +147,111 @@ public class Importer {
   return choices;
  }
  private static final MovieSuggestions.Cache SUGGESTIONS=new MovieSuggestions.Cache();
+ // Shared by autocomplete generations only; other import/detail jobs keep
+ // their independent executors. HTTP cancellation is best-effort, so never
+ // create a new set of socket threads on every key press.
+ private static final java.util.concurrent.ThreadPoolExecutor SEARCH_SOURCES=new java.util.concurrent.ThreadPoolExecutor(
+  8,8,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.ArrayBlockingQueue<>(8),r->{Thread t=new Thread(r,"marquee-live-source");t.setDaemon(true);return t;});
  static List<MovieSuggestions.Option> cachedSuggestions(String query){return SUGGESTIONS.recent(query);}
- /** Fast independent catalog lookups. Do not retrieve detail pages, images,
-  * or WebViews until the user actually picks a movie. Poster URLs are
-  * collected from the search records, and the list loads thumbnails separately. */
- List<MovieSuggestions.Option> suggest(String query,Consumer<List<MovieSuggestions.Option>> progress){
-  if(!MovieSuggestions.online(query)||Thread.currentThread().isInterrupted())return Collections.emptyList();
-  List<MovieSuggestions.Option> cached=SUGGESTIONS.exact(query);
-  List<MovieSuggestions.Option> indexed=MovieSuggestions.rank(query,readIndex(),MovieSuggestions.LIMIT);
-  if(!indexed.isEmpty())progress.accept(indexed);
-  if(cached!=null)progress.accept(cached);
-  List<String> terms=MovieSuggestions.terms(query);
-  if(terms.isEmpty())return Collections.emptyList();
+ void warmSearchCatalog(){readIndex();}
+ List<MovieSuggestions.Option> localSuggestions(String query,List<MovieSuggestions.Option> saved){
+  MovieSuggestions.Catalog catalog=new MovieSuggestions.Catalog();
+  catalog.addAll(saved);catalog.addAll(SUGGESTIONS.candidates());catalog.addAll(readIndex());
+  return catalog.rank(query,MovieSuggestions.LIMIT);
+ }
+ /** Publish one fast wave and selectively probe spelling/franchise variants.
+  * Source calls and result merging never run on Android's main thread. */
+ List<MovieSuggestions.Option> suggest(String query,List<MovieSuggestions.Option> seed,Consumer<List<MovieSuggestions.Option>> progress){
+  if(!MovieSuggestions.online(query)||Thread.currentThread().isInterrupted())return seed;
+  if(SUGGESTIONS.fresh(query))return seed;
+  List<String> terms=MovieSuggestions.providerTerms(query);
+  if(terms.isEmpty())return seed;
+  final boolean shortQuery=MovieSuggestions.key(query).length()<2;
+  final boolean franchise=!terms.get(0).matches(".*\\d.*")&&terms.get(0).contains(" ");
   List<ParallelLookup.Source<List<MovieSuggestions.Option>>> sources=new ArrayList<>();
   sources.add(publish->{
+   int useful=0,attempts=0;
    for(String term:terms){
-    if(Thread.currentThread().isInterrupted())break;
+    if(Thread.currentThread().isInterrupted()||attempts>=5||shortQuery&&attempts>0)break;
+    // Once we have matching records, only probe explicit franchise forms
+    // to recover sequels truncated from IMDb's autocomplete response.
+    if(attempts>0&&useful>0&&(!franchise||!(term.endsWith(" 1½")||term.endsWith(" 2"))))continue;
+    attempts++;
     try{
      List<MovieSuggestions.Option> options=new ArrayList<>();
      for(ShareImport.Film film:filmCandidates(term))options.add(MovieSuggestions.Option.imdb(film));
-     if(!options.isEmpty())publish.accept(options);
-    }catch(IOException ex){
-     String message=ex.getMessage();if(message!=null&&(message.contains("HTTP 429")||message.contains("HTTP 403")))break;
+     if(!options.isEmpty()){useful+=MovieSuggestions.rankUnique(query,options,MovieSuggestions.LIMIT).size();publish.accept(options);}
+    }catch(IOException ex){if(stopProvider(ex))break;}
+   }
+  });
+  if(!shortQuery){
+   sources.add(publish->{
+    int attempts=0;
+    for(String term:terms){
+     if(Thread.currentThread().isInterrupted()||attempts++>=3)break;
+     try{
+      List<MovieSuggestions.Option> options=new ArrayList<>();
+      for(CatalogMetadata.Entry record:appleLookup(term)){
+       String year=PosterSearch.releaseYear("",record.date);
+       if(!"feature-movie".equals(record.kind)||!record.id.matches("[0-9]+")||year.isEmpty())continue;
+       options.add(new MovieSuggestions.Option(record.title,year,"","","https://itunes.apple.com/us/movie/id"+record.id,record.poster,record.details(),2));
+      }
+      if(!options.isEmpty()){publish.accept(options);if(!MovieSuggestions.rankUnique(query,options,1).isEmpty())break;}
+     }catch(IOException ex){if(stopProvider(ex))break;}
     }
-   }
-  });
-  sources.add(publish->{
-   for(String term:terms){
-    if(Thread.currentThread().isInterrupted())break;
-    try{
-     List<MovieSuggestions.Option> options=new ArrayList<>();
-     for(CatalogMetadata.Entry record:appleLookup(term)){
-      String year=PosterSearch.releaseYear("",record.date);
-      if(!"feature-movie".equals(record.kind)||!record.id.matches("[0-9]+")||year.isEmpty())continue;
-      options.add(new MovieSuggestions.Option(record.title,year,"","","https://itunes.apple.com/us/movie/id"+record.id,record.poster,record.details(),2));
-     }
-     if(!options.isEmpty())publish.accept(options);
-    }catch(IOException ex){
-     String message=ex.getMessage();if(message!=null&&(message.contains("HTTP 429")||message.contains("HTTP 403")))break;
+   });
+   sources.add(publish->{
+    for(String term:terms.subList(0,Math.min(3,terms.size()))){
+     if(Thread.currentThread().isInterrupted())return;
+     try{List<MovieSuggestions.Option> options=wikiSearch(term);
+      if(!options.isEmpty()){publish.accept(options);if(!MovieSuggestions.rankUnique(query,options,1).isEmpty())return;}
+     }catch(IOException e){if(stopProvider(e))return;android.util.Log.w("MarqueeSearch","Wikipedia unavailable: "+e.getMessage());}
     }
+   });
+   sources.add(publish->{
+    for(String term:terms.subList(0,Math.min(3,terms.size()))){
+     if(Thread.currentThread().isInterrupted())return;
+     try{
+      JSONObject response=wikiJson("https://www.wikidata.org/w/api.php?action=query&list=search&srnamespace=0&srlimit=25&format=json&srsearch="+encode(term+" haswbstatement:P345"));
+      JSONArray hits=object(response,"query").optJSONArray("search");if(hits==null)continue;
+      List<String> ids=new ArrayList<>();
+      for(int j=0;j<hits.length();j++){JSONObject hit=hits.optJSONObject(j);if(hit!=null&&hit.optString("title").matches("Q[0-9]+")&&hit.optString("snippet").matches("(?is).*\\b(film|movie|television series|TV series|TV show)\\b.*"))ids.add(hit.optString("title"));}
+      if(ids.isEmpty())continue;
+      JSONObject entities=wikiEntities(ids);
+      List<MovieSuggestions.Option> options=wikiEntityOptions(ids,entities);
+      if(!options.isEmpty()){publish.accept(options);if(!MovieSuggestions.rankUnique(query,options,1).isEmpty())return;}
+     }catch(IOException e){if(stopProvider(e))return;android.util.Log.w("MarqueeSearch","Wikidata unavailable: "+e.getMessage());}
+    }
+   });
+  }
+  MovieSuggestions.Catalog results=new MovieSuggestions.Catalog();results.addAll(seed);
+  // Retain unmatched cached identities for alias enrichment, not as visible hits.
+  results.addAll(SUGGESTIONS.candidates());results.addAll(readIndex());
+  final long[] lastPublished={0};
+  final boolean[] received={false};
+  final List<List<MovieSuggestions.Option>> shown=new ArrayList<>();shown.add(seed);
+  boolean complete=ParallelLookup.collectOn(SEARCH_SOURCES,sources,shortQuery?3000:12000,0,options->{
+   received[0]=true;results.addAll(options);
+   long now=System.nanoTime();
+   if(lastPublished[0]==0||now-lastPublished[0]>=120000000L){
+    List<MovieSuggestions.Option> ranked=results.rank(query,MovieSuggestions.LIMIT);
+    if(!MovieSuggestions.sameResults(shown.get(0),ranked)){shown.set(0,ranked);progress.accept(ranked);}
+    lastPublished[0]=now;
    }
-  });
-  // Wikipedia and Wikidata use independent full-text title/alias indexes.
-  // Publish the identity and artwork immediately; never block discovery on IMDb HTML.
-  sources.add(publish->{
-   for(String term:terms.subList(0,Math.min(3,terms.size()))){
-    if(Thread.currentThread().isInterrupted())return;
-    try{List<MovieSuggestions.Option> options=wikiSearch(term);
-     if(!options.isEmpty())publish.accept(options);
-    }catch(IOException e){android.util.Log.w("MarqueeSearch","Wikipedia unavailable: "+e.getMessage());}
-   }
-  });
-  sources.add(publish->{
-   for(String term:terms.subList(0,Math.min(3,terms.size()))){
-    if(Thread.currentThread().isInterrupted())return;
-    try{
-     JSONObject response=wikiJson("https://www.wikidata.org/w/api.php?action=query&list=search&srnamespace=0&srlimit=25&format=json&srsearch="+encode(term+" haswbstatement:P345"));
-     JSONArray hits=object(response,"query").optJSONArray("search");if(hits==null)continue;
-     List<String> ids=new ArrayList<>();
-     for(int j=0;j<hits.length();j++){JSONObject hit=hits.optJSONObject(j);if(hit!=null&&hit.optString("title").matches("Q[0-9]+")&&hit.optString("snippet").matches("(?is).*\\b(film|movie|television series|TV series|TV show)\\b.*"))ids.add(hit.optString("title"));}
-     if(ids.isEmpty())continue;
-     JSONObject entities=wikiEntities(ids);
-     List<MovieSuggestions.Option> options=wikiEntityOptions(ids,entities);
-     if(!options.isEmpty())publish.accept(options);
-    }catch(IOException e){android.util.Log.w("MarqueeSearch","Wikidata unavailable: "+e.getMessage());}
-   }
-  });
-  List<MovieSuggestions.Option> results=new ArrayList<>();
-  if(cached!=null)results.addAll(cached);
-  results.addAll(indexed);
-  ParallelLookup.collect(sources,15000,0,options->{
-   results.addAll(options);
-   List<MovieSuggestions.Option> ranked=MovieSuggestions.rank(query,results,MovieSuggestions.LIMIT);
-   SUGGESTIONS.put(query,ranked);progress.accept(ranked);
    return false;
   });
-  List<MovieSuggestions.Option> ranked=MovieSuggestions.rank(query,results,MovieSuggestions.LIMIT);
-  if(!Thread.currentThread().isInterrupted())rememberIndex(ranked);
+  if(Thread.currentThread().isInterrupted())return shown.get(0);
+  List<MovieSuggestions.Option> ranked=results.rank(query,MovieSuggestions.LIMIT);
+  if(received[0]){
+   SUGGESTIONS.put(query,ranked,complete);
+   // Show the final cards before updating the persistent catalog.
+   if(!MovieSuggestions.sameResults(shown.get(0),ranked))progress.accept(ranked);
+   rememberIndex(ranked);
+  }
   return ranked;
+ }
+ private static boolean stopProvider(IOException e){
+  String message=e.getMessage();return Thread.currentThread().isInterrupted()||message!=null&&(message.contains("HTTP 429")||message.contains("HTTP 403"));
  }
  private static String encode(String value)throws java.io.UnsupportedEncodingException{return URLEncoder.encode(value,"UTF-8").replace("+","%20");}
  private static JSONObject wikiJson(String url)throws Exception{
@@ -291,8 +318,12 @@ public class Importer {
   return options;
  }
  private static final Object INDEX_LOCK=new Object();
+ private static volatile List<MovieSuggestions.Option> INDEX_SNAPSHOT;
  private List<MovieSuggestions.Option> readIndex(){
+  List<MovieSuggestions.Option> snapshot=INDEX_SNAPSHOT;
+  if(snapshot!=null)return snapshot;
   synchronized(INDEX_LOCK){
+   if(INDEX_SNAPSHOT!=null)return INDEX_SNAPSHOT;
    List<MovieSuggestions.Option> out=new ArrayList<>();
    try{
     JSONArray records=new JSONArray(context.getSharedPreferences("movie_catalog_v1",Context.MODE_PRIVATE).getString("records","[]"));
@@ -304,24 +335,30 @@ public class Importer {
      out.add(new MovieSuggestions.Option(j.optString("title"),j.optString("year"),j.optString("imdb"),j.optString("tmdb"),j.optString("link"),j.optString("poster"),"",details,j.optInt("priority"),aliases));
     }
    }catch(Exception e){android.util.Log.w("MarqueeSearch","Local catalog unreadable",e);}
-   return out;
+   INDEX_SNAPSHOT=Collections.unmodifiableList(out);return INDEX_SNAPSHOT;
   }
  }
  private void rememberIndex(List<MovieSuggestions.Option> options){
   if(options.isEmpty())return;
   synchronized(INDEX_LOCK){
-   List<MovieSuggestions.Option> all=readIndex();
-   for(MovieSuggestions.Option option:options){
-    if(option.imdb.isEmpty()&&option.tmdb.isEmpty()&&option.link.isEmpty())continue;
-    for(Iterator<MovieSuggestions.Option> it=all.iterator();it.hasNext();){
-     MovieSuggestions.Option old=it.next();
-     if(option.same(old)){option=option.merge(old);it.remove();}
-    }
-    all.add(option);
+   MovieSuggestions.Catalog catalog=new MovieSuggestions.Catalog();
+   // New records first, old records fill remaining space. Bounded, deduplicated,
+   // and persisted only when something actually changed.
+   List<MovieSuggestions.Option> eligible=new ArrayList<>();
+   for(MovieSuggestions.Option option:options)if(!option.imdb.isEmpty()||!option.tmdb.isEmpty()||!option.link.isEmpty()){
+    // Saved poster paths belong to the user's movie collection, not the catalog.
+    if(!option.localPoster.isEmpty())option=new MovieSuggestions.Option(option.title,option.year,option.imdb,option.tmdb,option.link,option.poster,"",option.details,option.priority,option.aliases);
+    eligible.add(option);
    }
+   if(eligible.isEmpty()||Thread.currentThread().isInterrupted())return;
+   List<MovieSuggestions.Option> old=readIndex();
+   catalog.addAll(eligible);catalog.addAll(old);
+   List<MovieSuggestions.Option> all=catalog.snapshot();
+   if(all.size()>MovieSuggestions.INDEX_CAPACITY)all=new ArrayList<>(all.subList(0,MovieSuggestions.INDEX_CAPACITY));
+   if(Thread.currentThread().isInterrupted()||MovieSuggestions.sameResults(old,all))return;
+   INDEX_SNAPSHOT=Collections.unmodifiableList(all);
    JSONArray records=new JSONArray();
-   for(int i=Math.max(0,all.size()-600);i<all.size();i++){
-    MovieSuggestions.Option o=all.get(i);
+   for(MovieSuggestions.Option o:all){
     try{JSONObject j=new JSONObject();j.put("title",o.title);j.put("year",o.year);j.put("imdb",o.imdb);j.put("tmdb",o.tmdb);j.put("link",o.link);j.put("poster",o.poster);j.put("priority",o.priority);j.put("time",System.currentTimeMillis());j.put("aliases",new JSONArray(o.aliases));
      j.put("description",o.details.description);j.put("genre",o.details.genre);j.put("rating",o.details.rating);j.put("duration",o.details.duration);j.put("release",o.details.release);records.put(j);
     }catch(Exception ignored){}

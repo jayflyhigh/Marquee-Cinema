@@ -56,6 +56,34 @@ public final class MovieSuggestionsTest {
    check(!ranked.isEmpty()&&ranked.get(0).imdb.equals(half.imdb),"correct identity: "+q);
    check(ranked.get(0).link.contains("rottentomatoes.com"),"independent verified metadata source survives merge");
   }
-  System.out.println("Live suggestion ranking, year, record, prefix, cache, alternate-title and fallback checks passed.");
+  check(MovieSuggestions.providerTerms("l").size()==1,"one-character search uses only one exact query");
+  check(MovieSuggestions.providerTerms("lion king").contains("lion king 1½")&&MovieSuggestions.providerTerms("lion king").size()<=6,"bounded franchise probes retain fractional sequels");
+  check(MovieSuggestions.providerTerms("lion king 1/2").contains("lion king 1½"),"fractional query has canonical alternate");
+  cache.put("matrix",found,true);check(cache.fresh("The Matrix"),"completed query can reuse recent results without another network wave");
+  check(!cache.fresh("matrix reload"),"different input is not marked complete");
+  MovieSuggestions.Option enriched=new MovieSuggestions.Option(matrix.title,matrix.year,matrix.imdb,matrix.tmdb,matrix.link,matrix.poster,matrix.localPoster,new MovieDetails("A new synopsis","Drama","","",matrix.year),matrix.priority);
+  check(MovieSuggestions.sameVisuals(Collections.singletonList(matrix),Collections.singletonList(enriched))&&!MovieSuggestions.sameResults(Collections.singletonList(matrix),Collections.singletonList(enriched)),"metadata-only changes do not require a list redraw");
+  // Compare the prepared scorer against the existing import matcher on
+  // exact, fuzzy, alias, numeric title and year-sensitive queries.
+  for(String q:Arrays.asList("matrix","matrx","matrix 1999","matrix re","dune 3","grinch","wonder woman 1984","brand new day","king lion","lion king 1/2"))
+   for(MovieSuggestions.Option option:Arrays.asList(matrix,reloaded,oldMatrix,wonder,dune1984,half,movie("Spider-Man: Brand New Day","2026","tt9999999"))){
+    int before=ShareImport.matchQuality(q,option.title,option.year),after=new ShareImport.LiveMatcher(q).score(option.matchProfile,option.year);
+    check(before==after,"prepared scorer parity "+q+" / "+option.title+" "+before+" vs "+after);
+   }
+  // Simulate a heavily populated cache with overlapping provider responses.
+  List<MovieSuggestions.Option> large=new ArrayList<>();
+  for(int i=0;i<600;i++)large.add(movie("Film of the Galaxy "+i,""+(1990+i%34),"tt"+(1000000+i)));
+  large.add(half);
+  MovieSuggestions.Cache stress=new MovieSuggestions.Cache();
+  for(int i=0;i<32;i++)stress.put("query"+i,large.subList(i*10,i*10+180));
+  stress.put("lion king",large);
+  check(stress.candidates().size()==601,"cache deduplicates overlapping results once");
+  long began=System.nanoTime();
+  for(String q:Arrays.asList("l","li","lio","lion","lion k","lion king","lion king 1/2")){
+   List<MovieSuggestions.Option> results=stress.recent(q);check(!results.isEmpty()&&results.get(0).imdb.equals(half.imdb),"rapid prefix lookup "+q);
+  }
+  long elapsed=(System.nanoTime()-began)/1000000;
+  check(elapsed<2500,"large-cache regression: seven prefix queries should not take seconds ("+elapsed+" ms)");
+  System.out.println("Live ranking, prepared matcher parity, cache, alternate-title, and rapid prefix checks passed ("+elapsed+" ms for seven large-cache queries).");
  }
 }

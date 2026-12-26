@@ -141,29 +141,66 @@ public final class ShareImport {
   }
   return d[a.length()][b.length()];
  }
+ private static boolean digits(String value){
+  if(value.isEmpty())return false;for(int i=0;i<value.length();i++)if(value.charAt(i)<'0'||value.charAt(i)>'9')return false;return true;
+ }
  private static int wordQuality(String q,String t){
   if(q.equals(t))return 100;
-  if(q.matches("[0-9]+")||t.matches("[0-9]+"))return 0;
+  if(digits(q)||digits(t))return 0;
   if(q.length()>=3&&t.startsWith(q))return 85;
   int longer=Math.max(q.length(),t.length());
-  if(Math.min(q.length(),t.length())<4||longer>40)return 0;
+  if(Math.min(q.length(),t.length())<4||longer>40||Math.abs(q.length()-t.length())>Math.min(2,Math.max(1,longer/4)))return 0;
   int edits=distance(q,t);
   return edits<=Math.min(2,Math.max(1,longer/4))&&edits*4<=longer?100-edits*100/longer:0;
  }
- private static int similarity(String query,String title){
-  List<String> a=meaningful(query),b=meaningful(title);
-  if(a.isEmpty()||b.isEmpty()||!numbers(a).equals(numbers(b)))return 0;
-  String x=String.join("",a),y=String.join("",b);
-  if(x.length()<3||x.length()>120||y.length()>180)return 0;
-  if(x.equals(y))return 106; // omitted articles, connecting words, spacing, Roman numerals
-  int longest=Math.max(x.length(),y.length()),edits=distance(x,y),best=0;
-  if(Math.min(x.length(),y.length())>=3&&edits<=Math.min(4,Math.max(1,longest/4))&&edits*4<=longest)
-   best=100-edits*100/longest;
-  if(a.size()==1&&x.length()>=3&&x.length()<=8&&x.matches("[a-z]+")){
+ /** Cached normalization for live-search candidates. Automatic import still
+  * calls the same quality matcher but does not need a persistent profile. */
+ static final class MatchProfile{
+  final String raw,core,compact,numeric,initials;
+  final List<String> words;
+  MatchProfile(String raw){
+   this.raw=raw;core=ShareImport.core(raw);words=meaningful(raw);
+   compact=String.join("",words);numeric=numbers(words);
    StringBuilder initials=new StringBuilder();
-   for(String word:core(title).split(" "))if(!word.isEmpty())initials.append(word.charAt(0));
-   if(x.equals(initials.toString()))best=Math.max(best,86);
+   for(String word:core.split(" "))if(!word.isEmpty())initials.append(word.charAt(0));
+   this.initials=initials.toString();
   }
+ }
+ static final class LiveMatcher{
+  final String hint,plain,query,hintCore,plainCore,queryCore;
+  final MatchProfile profile;
+  final boolean explicitYear;
+  LiveMatcher(String hint){
+   this.hint=hint;plain=lookupTitle(hint);query=catalogQuery(hint);
+   hintCore=core(hint);plainCore=core(plain);queryCore=core(query);profile=new MatchProfile(query);
+   explicitYear=Pattern.compile("\\s+(?:19|20)\\d{2}(?:\\s+(?:movie|film))?$",Pattern.CASE_INSENSITIVE).matcher(hint).find();
+  }
+  int score(MatchProfile title,String year){
+   if(hint.isEmpty()||title.raw.isEmpty()||explicitYear&&!compatibleRelease(hint,title.raw,year))return 0;
+   if(hintCore.equals(title.core))return 120;
+   if(plainCore.equals(title.core+" "+year))return 119;
+   if(plainCore.equals(title.core))return 118;
+   if(queryCore.equals(title.core))return 115;
+   // Exact title equality was already checked above. Subtitle aliases
+   // need the original punctuation, but only titles with a colon can qualify.
+   if(title.raw.indexOf(':')>=0&&(CoverSearch.movieAliasMatches(plain,title.raw)||CoverSearch.movieAliasMatches(query,title.raw)))return 110;
+   return similarity(profile,title);
+  }
+ }
+ static int liveWordQuality(String query,String title){return wordQuality(query,title);}
+ private static int similarity(String query,String title){return similarity(new MatchProfile(query),new MatchProfile(title));}
+ private static int similarity(MatchProfile query,MatchProfile title){
+  List<String> a=query.words,b=title.words;
+  if(a.isEmpty()||b.isEmpty()||!query.numeric.equals(title.numeric))return 0;
+  String x=query.compact,y=title.compact;
+  if(x.length()<3||x.length()>120||y.length()>180)return 0;
+  if(x.equals(y))return 106;
+  int longest=Math.max(x.length(),y.length()),maxEdits=Math.min(4,Math.max(1,longest/4)),best=0;
+  if(Math.min(x.length(),y.length())>=3&&Math.abs(x.length()-y.length())<=maxEdits){
+   int edits=distance(x,y);
+   if(edits<=maxEdits&&edits*4<=longest)best=100-edits*100/longest;
+  }
+  if(a.size()==1&&x.length()>=3&&x.length()<=8&&x.matches("[a-z]+")&&x.equals(title.initials))best=Math.max(best,86);
   int coverage=Math.min(100,x.length()*100/y.length());
   // Match partial words and typos in any position in an ordered title.
   if(a.size()<=b.size()&&(a.size()>1||x.length()>=4||b.size()==1&&x.length()>=3&&coverage>=60)){

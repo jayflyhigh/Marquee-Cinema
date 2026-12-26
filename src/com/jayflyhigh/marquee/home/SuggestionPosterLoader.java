@@ -28,13 +28,35 @@ final class SuggestionPosterLoader {
  }
  private static final class Request {
   final List<Target> targets=new ArrayList<>();
+  final String original;
   Future<?> job;
+  Request(String original){this.original=original;}
+ }
+ private static final class Binding {
+  final String url;
+  Binding(String url){this.url=url;}
+ }
+ /** Recycled views should not keep requests queued for an offscreen movie. */
+ void release(ImageView view){
+  Object token=view.getTag();if(!(token instanceof Binding))return;
+  String url=((Binding)token).url;Request old=pending.get(url);
+  if(old!=null){
+   old.targets.removeIf(t->t.view.get()==null||t.view.get()==view);
+   if(old.targets.isEmpty()){pending.remove(url);if(old.job!=null)old.job.cancel(true);workers.purge();}
+  }
+  view.setTag(null);
  }
  // All request bookkeeping and ImageView updates run on the main thread.
  void load(ImageView view,String poster){
-  view.setImageDrawable(null);
-  Object token=new Object();view.setTag(token);
   String url=SuggestionPoster.thumbnail(poster);
+  Object token=view.getTag();
+  if(token instanceof Binding&&url.equals(((Binding)token).url)){
+   if(view.getDrawable()!=null)return;
+   Request active=pending.get(url);
+   if(active!=null&&active.targets.stream().anyMatch(t->t.view.get()==view))return;
+  }else{
+   release(view);view.setImageDrawable(null);token=new Binding(url);view.setTag(token);
+  }
   if(closed||url.isEmpty())return;
   Bitmap cached=cache.get(url);
   if(cached!=null){view.setImageBitmap(cached);return;}
@@ -45,7 +67,7 @@ final class SuggestionPosterLoader {
    existing.targets.removeIf(t->t.view.get()==null||t.view.get()==view);
    existing.targets.add(new Target(view,token));return;
   }
-  Request request=new Request();request.targets.add(new Target(view,token));pending.put(url,request);
+  Request request=new Request(poster);request.targets.add(new Target(view,token));pending.put(url,request);
   try{
    request.job=workers.submit(()->{
     Bitmap result=null;
@@ -78,11 +100,12 @@ final class SuggestionPosterLoader {
  }
  /** Cancel downloads that no longer belong to the current suggestion list. */
  void retain(Collection<MovieSuggestions.Option> options){
+  if(pending.isEmpty())return;
   Set<String> urls=new HashSet<>();
-  for(MovieSuggestions.Option option:options)urls.add(SuggestionPoster.thumbnail(option.poster));
+  for(MovieSuggestions.Option option:options)urls.add(option.poster);
   Iterator<Map.Entry<String,Request>> iterator=pending.entrySet().iterator();
   while(iterator.hasNext()){
-   Map.Entry<String,Request> entry=iterator.next();if(urls.contains(entry.getKey()))continue;
+   Map.Entry<String,Request> entry=iterator.next();if(urls.contains(entry.getValue().original))continue;
    Request request=entry.getValue();if(request.job!=null)request.job.cancel(true);iterator.remove();
   }
   workers.purge();

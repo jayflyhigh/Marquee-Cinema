@@ -29,6 +29,20 @@ public class ParallelLookupTest {
    publish->{Thread.sleep(10000);publish.accept("late");}
   ),5000,150,value->{got.add(value);return false;});
   check(got.equals(Arrays.asList("fuzzy match"))&&TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)<3000,"bounded settle window");
-  System.out.println("Parallel source, incremental delivery, failure isolation, early completion and cancellation checks passed.");
+  ThreadPoolExecutor shared=new ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(8));
+  CountDownLatch entered=new CountDownLatch(2),stopped=new CountDownLatch(2);
+  java.util.concurrent.atomic.AtomicInteger queued=new java.util.concurrent.atomic.AtomicInteger();
+  List<ParallelLookup.Source<String>> stale=new ArrayList<>();
+  for(int i=0;i<2;i++)stale.add(publish->{entered.countDown();try{Thread.sleep(10000);}finally{stopped.countDown();}});
+  for(int i=0;i<2;i++)stale.add(publish->{queued.incrementAndGet();publish.accept("stale");});
+  Thread coordinator=new Thread(()->ParallelLookup.collectOn(shared,stale,12000,0,value->false));
+  coordinator.start();check(entered.await(2,TimeUnit.SECONDS),"first generation occupied bounded workers");
+  coordinator.interrupt();coordinator.join(2000);
+  check(!coordinator.isAlive()&&stopped.await(2,TimeUnit.SECONDS),"cancelled generation releases workers");
+  got.clear();
+  check(ParallelLookup.<String>collectOn(shared,Collections.singletonList(publish->publish.accept("latest")),2000,0,value->{got.add(value);return false;}),"latest generation completes on same pool");
+  check(got.equals(Collections.singletonList("latest"))&&shared.getLargestPoolSize()<=2,"bounded source pool delivers latest generation");
+  shared.shutdownNow();
+  System.out.println("Parallel source, incremental delivery, failure isolation, early completion, bounded generation and cancellation checks passed.");
  }
 }

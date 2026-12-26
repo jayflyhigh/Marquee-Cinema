@@ -346,7 +346,10 @@ public final class V32Instrumentation extends Instrumentation {
   idle();
   Object search=field(activity,"movieSearch");check(search!=null,"live movie search opens");
   EditText query=(EditText)field(search,"query");ListView list=(ListView)field(search,"list");
-  main(()->query.setText("Fixture 7"));idle();
+  // Rapid edits must not synchronously rank/rebuild every intermediate query.
+  main(()->{
+   for(String input:new String[]{"F","Fi","Fix","Fixt","Fixture","Fixture 1","Fixture 10","Fixture 9","Fixture 7"})query.setText(input);
+  });idle();
   // Wait for the actual asynchronous local thumbnail decoder.
   ImageView preview=null;
   for(int i=0;i<15;i++){
@@ -357,7 +360,7 @@ public final class V32Instrumentation extends Instrumentation {
   check(preview!=null&&preview.getDrawable()!=null,"saved movie poster displays in live suggestions");
   check(preview.getScaleType()==ImageView.ScaleType.FIT_CENTER&&Math.abs(preview.getWidth()*1.5f-preview.getHeight())<=1.5f,"suggestion poster has uncropped 2:3 frame");
   main(()->{
-   check(list.getAdapter().getCount()>0,"saved movie matches appear immediately");
+   check(list.getAdapter().getCount()>0,"saved movie matches appear after asynchronous local pass");
    View row=list.getChildAt(0);check(row!=null,"suggestion list is visible");
    check(find(row,"Fixture 7",false)!=null&&find(row,"2025",false)!=null,"result shows canonical title and release year");
    int[] results=new int[2],field=new int[2];list.getLocationOnScreen(results);query.getLocationOnScreen(field);
