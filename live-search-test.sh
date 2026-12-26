@@ -18,4 +18,4 @@ fetch 'https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303
 CP="$DIR/json.jar:libs/jsoup-1.24.1.jar:build/classes:$JAR"
 if ! command -v javac >/dev/null; then javac(){ java -m jdk.compiler/com.sun.tools.javac.Main "$@"; }; fi
 javac -cp "$CP" -d "$DIR" tests/LiveProviderSearchTest.java
-java -cp "$DIR:$CP" com.jayflyhigh.marquee.home.LiveProviderSearchTest
+java -cp "$DIR:$CP" com.jayflyhigh.marquee.home.LiveProviderSearchTest "$DIR"
