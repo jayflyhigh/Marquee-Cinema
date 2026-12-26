@@ -123,13 +123,12 @@ public class Importer {
   Element img=inf.selectFirst(".infobox-image img, td.infobox-image img, td img");if(img!=null){posterCandidate(imgs,imageSrc(img));posterCandidate(imgs,ArtworkSearch.resolve(d.location(),img.attr("src")));}posterCandidate(imgs,meta(d,"og:image"));imgs.imdb=choose(imgs.imdb,linkTo(d,"imdb.com","/title/tt[0-9]+/?"));
   
  }
- private ShareImport.Film findFilm(String hint,String release)throws Exception{
-  String query=ShareImport.catalogQuery(hint).trim();
-  if(query.isEmpty()||query.length()>120||Thread.currentThread().isInterrupted())return null;
+ private List<ShareImport.Film> filmCandidates(String query)throws Exception{
+  if(query.isEmpty()||query.length()>120||Thread.currentThread().isInterrupted())return Collections.emptyList();
   String url="https://v3.sg.media-imdb.com/suggestion/x/"+URLEncoder.encode(query,"UTF-8").replace("+","%20")+".json";
-  byte[] data=NetworkSafety.download(url,UA,"application/json",350000,3000);
+  byte[] data=NetworkSafety.download(url,UA,"application/json",350000,2300);
   JSONArray entries=new JSONObject(new String(data,"UTF-8")).optJSONArray("d");
-  if(entries==null)return null;
+  if(entries==null)return Collections.emptyList();
   List<ShareImport.Film> choices=new ArrayList<>();
   Set<String> ids=new HashSet<>();
   for(int i=0;i<entries.length()&&choices.size()<20;i++){
@@ -140,7 +139,10 @@ public class Importer {
    if(!type.matches("(?i)movie|feature|tvMovie|tv movie|tvSeries|tv series|tvMiniSeries|tv mini series|short"))continue;
    if(ids.add(id))choices.add(new ShareImport.Film(title,year,id));
   }
-  return ShareImport.matchFilm(choices,hint,release);
+  return choices;
+ }
+ private ShareImport.Film findFilm(String hint,String release)throws Exception{
+  return ShareImport.searchCandidates(hint,release,5,this::filmCandidates);
  }
  static Movie fromFilm(ShareImport.Film film,String raw){
   Movie m=sharedDraft(raw);m.title=film.title;m.release=film.year;
@@ -157,10 +159,7 @@ public class Importer {
   return draft;
  }
  private static boolean exactHint(String hint,String title,String year){
-  String plain=ShareImport.lookupTitle(hint);
-  return PosterSearch.catalogTitleEquals(hint,title)||PosterSearch.catalogTitleEquals(plain,title)
-    ||PosterSearch.catalogTitleEquals(plain,title+" "+year)||PosterSearch.catalogTitleEquals("The "+plain,title)
-    ||CoverSearch.movieAliasMatches(plain,title);
+  return ShareImport.matchQuality(hint,title,year)>=100;
  }
  private static final Map<String,CachedIdentity> IDENTITY_CACHE=new LinkedHashMap<String,CachedIdentity>(32,.75f,true){
   @Override protected boolean removeEldestEntry(Map.Entry<String,CachedIdentity> eldest){return size()>32;}
@@ -183,15 +182,23 @@ public class Importer {
   if(!canonical.isEmpty()){
    m.title=canonical;
    MovieDetails d=GoogleMetadata.parse(page,canonical,m.release);
-   if(ShareImport.compatibleRelease(hint,canonical,d.release)){
+   if(ShareImport.panelMatches(hint,canonical,d.release)){
     fillDetails(m,d);return new IdentityResult(m,3);
    }
-   return null;
+   m.title=hint;
   }
   boolean verified=google(page,m,new URLs());
-  if(verified&&ShareImport.compatibleRelease(hint,m.title,m.release))return new IdentityResult(m,exactHint(hint,m.title,m.release)?2:1);
+  if(verified&&ShareImport.panelMatches(hint,m.title,m.release))return new IdentityResult(m,exactHint(hint,m.title,m.release)?2:1);
   String[] record=ShareImport.filmResult(page,hint,m.release);
-  return record==null?null:new IdentityResult(fromFilm(new ShareImport.Film(record[0],record[1],record[2]),raw),exactHint(hint,record[0],record[1])?2:1);
+  if(record!=null)return new IdentityResult(fromFilm(new ShareImport.Film(record[0],record[1],record[2]),raw),exactHint(hint,record[0],record[1])?2:1);
+  // A Google spelling suggestion is a new search hint only, never a movie.
+  String corrected=ShareImport.correctedQuery(page,hint,m.release);
+  if(!corrected.isEmpty()){
+   ShareImport.Film found=findFilm(corrected,m.release);
+   if(found!=null&&ShareImport.matchQuality(hint,found.title,found.year)>=70)
+    return new IdentityResult(fromFilm(found,raw),2);
+  }
+  return null;
  }
  private TmdbPosters.Match catalogMatch(String title,String release)throws Exception{
   Document results=publicImageResults(TmdbPosters.searchUrl(title));
@@ -202,19 +209,45 @@ public class Importer {
   return match;
  }
  private Movie searchCatalogIdentity(String raw,String hint,String release)throws Exception{
-  Document catalog=publicImageResults(TmdbPosters.searchUrl(ShareImport.catalogQuery(hint)));
-  List<TmdbPosters.Match> records=TmdbPosters.searchCandidates(catalog);
+  Map<String,TmdbPosters.Match> records=new LinkedHashMap<>();
   List<ShareImport.Film> choices=new ArrayList<>();
-  for(TmdbPosters.Match record:records)if(!record.year.isEmpty())
-   choices.add(new ShareImport.Film(record.title,record.year,record.url));
-  ShareImport.Film found=ShareImport.matchFilm(choices,hint,release);
-  if(found==null)return null;
-  for(TmdbPosters.Match record:records)if(record.url.equals(found.id)){
+  int attempts=0;
+  for(String query:ShareImport.catalogQueries(hint)){
+   if(Thread.currentThread().isInterrupted()||attempts++>=3)break;
+   try{
+    Document catalog=publicImageResults(TmdbPosters.searchUrl(query));
+    for(TmdbPosters.Match record:TmdbPosters.searchCandidates(catalog))if(!record.year.isEmpty()&&!records.containsKey(record.url)){
+     records.put(record.url,record);choices.add(new ShareImport.Film(record.title,record.year,record.url));
+    }
+   }catch(IOException e){if(e.getMessage()!=null&&(e.getMessage().contains("HTTP 429")||e.getMessage().contains("HTTP 403")))break;continue;}
+   ShareImport.Film found=ShareImport.matchFilm(choices,hint,release);
+   if(found==null)continue;
+   TmdbPosters.Match record=records.get(found.id);
    Movie m=sharedDraft(raw);m.title=record.title;m.release=record.year;
    fillDetails(m,new MovieDetails(record.overview,"","","",record.year));
-   // The card is already bound to the canonical title, year and TMDB ID.
    if(!record.posters.isEmpty())m.panelPoster=record.posters.get(0).url;
    return m;
+  }
+  return null;
+ }
+ private Movie searchAppleIdentity(String raw,String hint,String release)throws Exception{
+  Map<String,CatalogMetadata.Entry> records=new LinkedHashMap<>();
+  List<ShareImport.Film> candidates=new ArrayList<>();int attempts=0;
+  for(String query:ShareImport.catalogQueries(hint)){
+   if(Thread.currentThread().isInterrupted()||attempts++>=3)break;
+   try{
+    for(CatalogMetadata.Entry record:appleLookup(query)){
+     String year=PosterSearch.releaseYear("",record.date);
+     if(!record.id.isEmpty()&&!year.isEmpty()&&!records.containsKey(record.id)){
+      records.put(record.id,record);candidates.add(new ShareImport.Film(record.title,year,record.id));
+     }
+    }
+   }catch(IOException e){if(e.getMessage()!=null&&(e.getMessage().contains("HTTP 429")||e.getMessage().contains("HTTP 403")))break;continue;}
+   ShareImport.Film found=ShareImport.matchFilm(candidates,hint,release);
+   if(found!=null){
+    CatalogMetadata.Entry record=records.get(found.id);
+    Movie m=sharedDraft(raw);m.title=record.title;m.release=found.year;fillDetails(m,record.details());return m;
+   }
   }
   return null;
  }
@@ -239,21 +272,34 @@ public class Importer {
    Movie found=searchCatalogIdentity(raw,hint,year);
    if(found!=null)publish.accept(new IdentityResult(found,exactHint(hint,found.title,found.release)?2:1));
   });
+  sources.add(publish->{publish.accept(searchPageIdentity(raw,target,hint));});
   sources.add(publish->{
-   publish.accept(searchPageIdentity(raw,target,hint));
+   Movie found=searchAppleIdentity(raw,hint,year);
+   if(found!=null)publish.accept(new IdentityResult(found,1)); // prefer film catalog title over store branding
   });
   if(!MovieTitle.host(target).matches("(?:.*\\.)?google\\.[a-z.]+"))sources.add(publish->publish.accept(searchPageIdentity(raw,GoogleMetadata.searchUrl(ShareImport.lookupTitle(hint),year),hint)));
   final IdentityResult[] best={null};final boolean[] conflict={false};
   ParallelLookup.collect(sources,6500,1200,result->{
    if(result.movie.title.isEmpty())return false;
-   if(best[0]==null||result.strength>best[0].strength){best[0]=result;conflict[0]=false;}
-   else if(PosterSearch.catalogTitleEquals(best[0].movie.title,result.movie.title)&&
-      PosterSearch.matchingYear(result.movie.title,best[0].movie.release,result.movie.release)){
-    fillDetails(best[0].movie,detailsOf(result.movie));
-    if(best[0].movie.imdbUrl.isEmpty())best[0].movie.imdbUrl=result.movie.imdbUrl;
-    if(best[0].movie.panelPoster.isEmpty())best[0].movie.panelPoster=result.movie.panelPoster;
-   }else if(best[0].strength==result.strength)conflict[0]=true;
-   return result.strength>=2;
+   int quality=ShareImport.matchQuality(hint,result.movie.title,result.movie.release);
+   if(quality<70)return false;
+   if(best[0]==null){best[0]=result;conflict[0]=false;}
+   else {
+    IdentityResult prior=best[0];
+    boolean same=CatalogMetadata.sameTitle(prior.movie.title,result.movie.title)&&PosterSearch.matchingYear(result.movie.title,prior.movie.release,result.movie.release);
+    if(same){
+     if(result.strength>prior.strength){best[0]=result;conflict[0]=false;}
+     Movie winner=best[0].movie,other=best[0]==result?prior.movie:result.movie;
+     fillDetails(winner,detailsOf(other));
+     if(winner.imdbUrl.isEmpty())winner.imdbUrl=other.imdbUrl;
+     if(winner.panelPoster.isEmpty())winner.panelPoster=other.panelPoster;
+    }else{
+     int previous=ShareImport.matchQuality(hint,prior.movie.title,prior.movie.release);
+     if(result.strength>prior.strength||result.strength==prior.strength&&quality>=previous+5){best[0]=result;conflict[0]=false;}
+     else if(result.strength==prior.strength&&Math.abs(quality-previous)<5)conflict[0]=true;
+    }
+   }
+   return best[0].strength>=2&&!conflict[0];
   });
   if(best[0]==null||conflict[0])return local;
   Movie result=best[0].movie;
@@ -511,7 +557,7 @@ public class Importer {
  public static void clearAppleCache(String title){
   synchronized(APPLE_CACHE){APPLE_CACHE.remove(CatalogMetadata.searchUrl(title));}
  }
- private MovieDetails appleMetadata(String title,String release)throws Exception{
+ private List<CatalogMetadata.Entry> appleLookup(String title)throws Exception{
   String url=CatalogMetadata.searchUrl(title);
   AppleResponse response;
   synchronized(APPLE_CACHE){response=APPLE_CACHE.get(url);}
@@ -520,7 +566,10 @@ public class Importer {
    response=new AppleResponse(appleEntries(new String(json,"UTF-8")));
    synchronized(APPLE_CACHE){APPLE_CACHE.put(url,response);}
   }
-  CatalogMetadata.Entry result=CatalogMetadata.choose(response.entries,title,release);
+  return response.entries;
+ }
+ private MovieDetails appleMetadata(String title,String release)throws Exception{
+  CatalogMetadata.Entry result=CatalogMetadata.choose(appleLookup(title),title,release);
   return result==null?new MovieDetails("",""):result.details();
  }
  private MovieDetails imdbMetadata(String url,String title,String release)throws Exception{

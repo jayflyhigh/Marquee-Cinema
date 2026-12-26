@@ -57,62 +57,67 @@ public final class ShareImport {
  }
  // Treat a trailing year as a qualifier only if it isn't part of the actual title.
  public static boolean compatibleRelease(String hint,String title,String release){
-  if(PosterSearch.catalogTitleEquals(hint,title))return true;
+  if(PosterSearch.catalogTitleEquals(hint,title)||core(lookupTitle(hint)).equals(core(title)))return true;
   Matcher y=Pattern.compile("(?i)\\s+((?:19|20)\\d{2})(?:\\s+(?:movie|film))?$").matcher(hint);
   String actual=PosterSearch.releaseYear("",release);
   return !y.find()||actual.isEmpty()||actual.equals(y.group(1));
  }
+ /** Identity ranking shared by all providers. Strong title/alias matches
+  * outrank fuzzy matches; a supplied release year must still match. */
+ public static int matchQuality(String hint,String title,String actualYear){
+  if(hint==null||title==null||hint.isEmpty()||title.isEmpty()||!compatibleRelease(hint,title,actualYear))return 0;
+  String plain=lookupTitle(hint),query=catalogQuery(hint);
+  if(PosterSearch.catalogTitleEquals(hint,title))return 120;
+  if(PosterSearch.catalogTitleEquals(plain,title+" "+actualYear))return 119;
+  if(PosterSearch.catalogTitleEquals(plain,title))return 118;
+  if(core(plain).equals(core(title))||core(query).equals(core(title)))return 115;
+  if(CoverSearch.movieAliasMatches(plain,title)||CoverSearch.movieAliasMatches(query,title))return 110;
+  return similarity(query,title);
+ }
  public static Film matchFilm(List<Film> films,String hint,String release){
-  String year=PosterSearch.releaseYear("",release),plain=lookupTitle(hint);
-  Film best=null;int score=0;
-  for(Film film:films){
-   if(!year.isEmpty()&&!year.equals(film.year))continue;
-   if(!compatibleRelease(hint,film.title,film.year))continue;
-   int rank=PosterSearch.catalogTitleEquals(hint,film.title)?6:
-     PosterSearch.catalogTitleEquals(plain,film.title+" "+film.year)?5:
-     PosterSearch.catalogTitleEquals(plain,film.title)?4:
-     PosterSearch.catalogTitleEquals("The "+plain,film.title)?3:
-     CoverSearch.movieAliasMatches(plain,film.title)?2:0;
-   // Both providers return results in relevance order. Keep the first equal match.
-   if(rank>score){best=film;score=rank;}
-  }
-  if(best!=null)return best;
-  // Fuzzy matches are used only for resolving identity, never for choosing artwork.
-  String query=catalogQuery(hint);
-  int bestScore=0,runnerUp=0;
+  String year=PosterSearch.releaseYear("",release);
+  Film best=null;int bestScore=0,runnerUp=0;
   Set<String> seen=new HashSet<>();
   for(Film film:films){
-   if(!seen.add(film.id)||(!year.isEmpty()&&!year.equals(film.year))||!compatibleRelease(hint,film.title,film.year))continue;
-   int rank=similarity(query,film.title);
+   if(!seen.add(film.id)||(!year.isEmpty()&&!year.equals(film.year)))continue;
+   int rank=matchQuality(hint,film.title,film.year);
    if(rank>bestScore){runnerUp=bestScore;bestScore=rank;best=film;}
    else if(rank>runnerUp)runnerUp=rank;
   }
-  return bestScore>=70&&bestScore-runnerUp>=6?best:null;
+  // Providers already rank identical-title versions by relevance when the
+  // user doesn't give a year. An uncertain fuzzy fragment must stand out.
+  return bestScore>=100||bestScore>=70&&bestScore-runnerUp>=5?best:null;
  }
  private static String normalized(String s){
-  return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+","")
-    .toLowerCase(Locale.ROOT).replaceAll("[’']","").replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
+  return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFKD).replaceAll("\\p{M}+","")
+    .toLowerCase(Locale.ROOT).replace("&"," and ").replaceAll("[’']","").replaceAll("[^\\p{L}\\p{N}]+"," ").trim().replaceAll(" +"," ");
+ }
+ private static String core(String s){
+  return normalized(s).replaceFirst("^dr seuss(?:s)? ","").replaceFirst("^(?:the|a|an) ","");
+ }
+ private static final Set<String> MINOR=new HashSet<>(Arrays.asList("the","a","an","of","and","to","in","on","for","at","with","by","from","as"));
+ private static String numeral(String s){
+  switch(s){
+   case "one":case "i":return "1";case "two":case "ii":return "2";case "three":case "iii":return "3";
+   case "four":case "iv":return "4";case "five":case "v":return "5";case "six":case "vi":return "6";
+   case "seven":case "vii":return "7";case "eight":case "viii":return "8";case "nine":case "ix":return "9";case "ten":case "x":return "10";
+   default:return s;
+  }
  }
  private static List<String> meaningful(String s){
-  Set<String> minor=new HashSet<>(Arrays.asList("the","a","an","of","and","to","in","on","for","at","with","by","from"));
-  List<String> out=new ArrayList<>();
-  for(String word:normalized(s).split(" "))if(!word.isEmpty()&&!minor.contains(word))out.add(word);
+  String[] words=core(s).split(" ");List<String> out=new ArrayList<>();
+  for(int i=0;i<words.length;i++){
+   String w=words[i];if(w.isEmpty()||MINOR.contains(w))continue;
+   boolean part=w.matches("part|chapter|episode")&&i+1<words.length&&numeral(words[i+1]).matches("[0-9]+");
+   if(part)continue;
+   if(i==words.length-1||(i>0&&words[i-1].matches("part|chapter|episode")))w=numeral(w);
+   out.add(w);
+  }
   return out;
  }
  private static String numbers(List<String> words){
   StringBuilder out=new StringBuilder();
-  for(String w:words){
-   String n=w;
-   switch(w){
-    case "one":case "i":n="1";break;
-    case "two":case "ii":n="2";break;
-    case "three":case "iii":n="3";break;
-    case "four":case "iv":n="4";break;
-    case "five":case "v":n="5";break;
-    case "six":case "vi":n="6";break;
-   }
-   if(n.matches("[0-9]+"))out.append(n).append(' ');
-  }
+  for(String word:words)if(word.matches("[0-9]+"))out.append(word).append(' ');
   return out.toString();
  }
  private static int distance(String a,String b){
@@ -126,31 +131,123 @@ public final class ShareImport {
   }
   return d[a.length()][b.length()];
  }
+ private static int wordQuality(String q,String t){
+  if(q.equals(t))return 100;
+  if(q.matches("[0-9]+")||t.matches("[0-9]+"))return 0;
+  if(q.length()>=3&&t.startsWith(q))return 85;
+  int longer=Math.max(q.length(),t.length());
+  if(Math.min(q.length(),t.length())<4||longer>40)return 0;
+  int edits=distance(q,t);
+  return edits<=Math.min(2,Math.max(1,longer/4))&&edits*4<=longer?100-edits*100/longer:0;
+ }
  private static int similarity(String query,String title){
   List<String> a=meaningful(query),b=meaningful(title);
   if(a.isEmpty()||b.isEmpty()||!numbers(a).equals(numbers(b)))return 0;
   String x=String.join("",a),y=String.join("",b);
-  if(x.length()<4||x.length()>120||y.length()>180)return 0;
-  if(x.equals(y))return 99;
-  int longest=Math.max(x.length(),y.length()),edits=distance(x,y);
-  int best=0;
-  if(edits<=Math.min(3,Math.max(1,longest/5))&&edits*5<=longest)
-   best=98-(edits*100/longest);
-  // Ordered, consecutive significant words, including a partially typed last word.
-  if(a.size()<=b.size()&&(a.size()>1||x.length()>=5)){
-   for(int offset=0;offset+a.size()<=b.size();offset++){
-    boolean ok=true;
-    for(int i=0;i<a.size();i++){
-     String q=a.get(i),t=b.get(offset+i);
-     if(!q.equals(t)&&!(i==a.size()-1&&q.length()>=3&&t.startsWith(q))){ok=false;break;}
-    }
-    if(ok&&(a.size()>1||b.size()==1||x.length()>=6)){
-     int coverage=Math.min(100,x.length()*100/y.length());
-     best=Math.max(best,70+coverage/5);
-    }
-   }
+  if(x.length()<3||x.length()>120||y.length()>180)return 0;
+  if(x.equals(y))return 106; // omitted articles, connecting words, spacing, Roman numerals
+  int longest=Math.max(x.length(),y.length()),edits=distance(x,y),best=0;
+  if(Math.min(x.length(),y.length())>=3&&edits<=Math.min(4,Math.max(1,longest/4))&&edits*4<=longest)
+   best=100-edits*100/longest;
+  if(a.size()==1&&x.length()>=3&&x.length()<=8&&x.matches("[a-z]+")){
+   StringBuilder initials=new StringBuilder();
+   for(String word:core(title).split(" "))if(!word.isEmpty())initials.append(word.charAt(0));
+   if(x.equals(initials.toString()))best=Math.max(best,86);
   }
-  return best;
+  int coverage=Math.min(100,x.length()*100/y.length());
+  // Match partial words and typos in any position in an ordered title.
+  if(a.size()<=b.size()&&(a.size()>1||x.length()>=4||b.size()==1&&x.length()>=3&&coverage>=60)){
+   int at=0,quality=0,matched=0;
+   for(String q:a){
+    int score=0,position=-1;
+    for(int i=at;i<b.size();i++){
+     int candidate=wordQuality(q,b.get(i));
+     if(candidate>score){score=candidate;position=i;if(score==100)break;}
+    }
+    if(position<0)break;
+    at=position+1;quality+=score;matched++;
+   }
+   if(matched==a.size()&&(a.size()>1||b.size()==1||coverage>=45))
+    best=Math.max(best,70+coverage/5-(100-quality/a.size())/4);
+  }
+  // All distinct meaningful words may be entered out of order.
+  if(a.size()>=2&&a.size()==b.size()){
+   List<String> left=new ArrayList<>(b);int total=0;
+   for(String q:a){int score=0,index=-1;for(int i=0;i<left.size();i++){int w=wordQuality(q,left.get(i));if(w>score){score=w;index=i;}}
+    if(index<0){total=0;break;}left.remove(index);total+=score;}
+   if(total>0)best=Math.max(best,92-(100-total/a.size())/2);
+  }
+  return best>=70?best:0;
+ }
+ public static boolean panelMatches(String hint,String title,String actualRelease){
+  if(hint==null||hint.isEmpty())return true; // descriptive search, not a title guess
+  if(matchQuality(hint,title,actualRelease)<70)return false;
+  // A year typed after a movie name is meaningful unless it is actually
+  // part of the verified title. A panel without year evidence cannot win.
+  String plain=lookupTitle(hint);
+  if(plain.matches(".*\\s+(?:19|20)\\d{2}$")&&!core(plain).equals(core(title))
+     &&PosterSearch.releaseYear("",actualRelease).isEmpty())return false;
+  return true;
+ }
+ /** Bounded alternate provider queries. Local ranking must always use the
+  * original hint, never these broadened search strings. */
+ public static List<String> catalogQueries(String hint){
+  LinkedHashSet<String> terms=new LinkedHashSet<>();
+  String primary=catalogQuery(hint).trim(),full=lookupTitle(hint).trim();
+  if(primary.isEmpty())return Collections.emptyList();
+  terms.add(primary);
+  String bare=primary.replaceFirst("(?i)^(?:the|a|an)\\s+","");
+  if(!bare.equals(primary))terms.add(bare);
+  else if(!primary.matches("(?i)^(?:the|a|an)$"))terms.add("the "+primary);
+  if(!full.equals(primary))terms.add(full);
+  String[] words=bare.split("\\s+");
+  // Useful shorter prefixes are cheap on suggestion endpoints and recover
+  // candidates when the rest of a word or another word was mistyped.
+  String first=words[0];
+  if(first.length()>=5)terms.add(first.substring(0,Math.min(4,first.length()-1)));
+  if(words.length>=2){
+   String prefix=words.length>=3?words[0]+" "+words[1]:words[0];
+   if(prefix.length()>=3)terms.add(prefix);
+   String last=words[words.length-1];
+   if(last.length()>=4&&!MINOR.contains(last.toLowerCase(Locale.ROOT)))terms.add(last);
+  }else if(bare.length()>=5)terms.add(bare.substring(0,2));
+  if(hint.matches("(?i).*\\s+movie$"))terms.add(hint.trim());
+  List<String> out=new ArrayList<>();
+  for(String word:terms)if(!word.trim().isEmpty()&&!out.contains(word)&&out.size()<5)out.add(word);
+  return out;
+ }
+ @FunctionalInterface public interface CandidateSource{List<Film> query(String term)throws Exception;}
+ public static Film searchCandidates(String hint,String release,int limit,CandidateSource source)throws Exception{
+  List<Film> choices=new ArrayList<>();int requests=0;
+  for(String term:catalogQueries(hint)){
+   if(Thread.currentThread().isInterrupted()||requests++>=limit)break;
+   try{choices.addAll(source.query(term));}catch(java.io.IOException e){
+    if(e.getMessage()!=null&&(e.getMessage().contains("HTTP 429")||e.getMessage().contains("HTTP 403")))break;
+    continue;
+   }
+   Film found=matchFilm(choices,hint,release);
+   if(found!=null)return found;
+  }
+  return matchFilm(choices,hint,release);
+ }
+ /** Only explicit spelling-correction links from Google may suggest a new
+  * provider query. The original title/year still constrain candidate choice. */
+ public static String correctedQuery(org.jsoup.nodes.Document page,String hint,String release){
+  String base=page.location().isEmpty()?page.baseUri():page.location();
+  if(!MovieTitle.host(base).matches("(?:.*\\.)?google\\.[a-z.]+"))return "";
+  for(org.jsoup.nodes.Element a:page.select("a#fprsl[href], a.spell[href], #topstuff a[href]")){
+   String context=a.parent()==null?"":a.parent().text().toLowerCase(Locale.ROOT);
+   if(!a.id().equals("fprsl")&&!a.hasClass("spell")&&!context.contains("showing results for")&&!context.contains("did you mean"))continue;
+   String link=a.absUrl("href");
+   if(!MovieTitle.host(link).matches("(?:.*\\.)?google\\.[a-z.]+"))continue;
+   String q=searchQuery(link),candidate=cleanQuery(q);
+   if(candidate.isEmpty()||normalized(candidate).equals(normalized(hint)))continue;
+   String oldYear=PosterSearch.releaseYear("",release),newYear=year(link,link);
+   if(!oldYear.isEmpty()&&!newYear.isEmpty()&&!oldYear.equals(newYear))continue;
+   if(!numbers(meaningful(catalogQuery(hint))).equals(numbers(meaningful(catalogQuery(candidate)))))continue;
+   if(matchQuality(hint,candidate,newYear.isEmpty()?oldYear:newYear)>=70)return candidate;
+  }
+  return "";
  }
  private static String cleanQuery(String query){
   String clean=MovieTitle.clean(query,"https://www.google.com/search")

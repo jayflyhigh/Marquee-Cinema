@@ -262,10 +262,11 @@ public class MainActivity extends Activity {
   brand.setSpan(new ForegroundColorSpan(ACCENT),7,8,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
   TextView t=text(brand,29,WHITE,true);t.setLetterSpacing(-.065f);t.setIncludeFontPadding(false);return t;
  }
- private void addMovieDialog(){
+ private void addMovieDialog(){addMovieDialog("",false);}
+ private void addMovieDialog(String initial,boolean failed){
   LinearLayout box=vertical();add(box,text("Add a movie",24,WHITE,true));space(box,10);
-  add(box,text("Enter any part of a movie title or paste a movie link.",14,MUTED,false));space(box,12);
-  EditText query=editField("Movie title or link","",false);add(box,query);space(box,12);
+  add(box,text(failed?"Try another word or add the movie’s release year.":"Type any part of a movie title or paste a link. Exact spelling is not required.",14,MUTED,false));space(box,12);
+  EditText query=editField("Movie title or link",initial,false);add(box,query);space(box,12);
   final Dialog[] menu={null};
   add(box,button("Find movie",true,()->{String value=query.getText().toString().trim();if(value.isEmpty()){query.setError("Enter a movie title or link");return;}menu[0].dismiss();importMovie(Importer.findUrl(value).isEmpty()?ShareImport.typedSearch(value):value);}));
   space(box,9);add(box,button("Search Google instead",false,()->{menu[0].dismiss();openLink("https://www.google.com/");}));
@@ -871,7 +872,7 @@ public class MainActivity extends Activity {
       Object decoded=new JSONTokener(value).nextValue();
       if(decoded instanceof String&&url.equals(web.getUrl())){
        GooglePanel panel=GooglePanel.read((String)decoded,url,local.release);
-       if(panel!=null&&ShareImport.compatibleRelease(ShareImport.title(local.link,raw),panel.title,panel.details.release)){
+       if(panel!=null&&ShareImport.compatibleRelease(ShareImport.title(local.link,raw),panel.title,panel.details.release)&&ShareImport.panelMatches(ShareImport.fallback(local.link,raw),panel.title,panel.details.release)){
         // Give lazy facts and artwork one more render pass before proceeding.
         if(++samples>=2||(!panel.poster.isEmpty()&&!panel.details.needsMore())){
          Movie result=Importer.sharedDraft(raw);result.title=panel.title;
@@ -920,7 +921,10 @@ public class MainActivity extends Activity {
     if(token!=importToken||isFinishing()||isDestroyed()||!"import".equals(stage))return;
     Runnable deliver=()->{
      if(result.title.isEmpty()){
-      importToken++;home();toast("Couldn’t confidently identify this movie. Try a few more words or its release year.");
+      importToken++;clearDraft();home();
+      String original=ShareImport.searchQuery(Importer.findUrl(raw));
+      if(!original.isEmpty())addMovieDialog(original,true);
+      else toast("Couldn’t confidently identify this movie. Try a few more words or its release year.");
       return;
      }
      finishImport(token,result);
