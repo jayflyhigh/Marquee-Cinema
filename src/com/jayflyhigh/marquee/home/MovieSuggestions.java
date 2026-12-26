@@ -40,8 +40,7 @@ final class MovieSuggestions {
  static String hint(String input){
   String value=input==null?"":input.trim();
   if(value.isEmpty()||!ShareImport.url(value).isEmpty())return "";
-  String url=ShareImport.typedSearch(value);
-  return ShareImport.fallback(url,url);
+  return value;
  }
  static String key(String input){
   return input==null?"":input.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+"," ").replaceFirst("^(?:the|a|an) ","");
@@ -69,6 +68,7 @@ final class MovieSuggestions {
    if(title.equals(prefix)||title.equals(full)){
     if(fractionKey(option.title).contains("oneandhalf"))return 250;
    }
+   if(prefix.contains("oneandhalf")&&title.contains("oneandhalf")&&title.replace("oneandhalf","").trim().equals(prefix.replace("oneandhalf","").trim()))return 250;
    if(!ShareImport.compatibleRelease(hint,option.title,option.year))return 0;
    if(prefix.isEmpty()||title.isEmpty())return 0;
    // Exact matches and release qualifiers take precedence over prefixes.
@@ -131,13 +131,14 @@ final class MovieSuggestions {
   List<String> terms=ShareImport.catalogQueries(hint);
   if(terms.isEmpty())return terms;
   LinkedHashSet<String> ordered=new LinkedHashSet<>();
-  String primary=terms.get(0);ordered.add(primary);
-  String raw=ShareImport.catalogQuery(input.trim()).replaceFirst("(?i)^(?:the|a|an) ","");
+  String primary=terms.get(0);
+  String raw=ShareImport.catalogQuery(input.trim()).toLowerCase(Locale.ROOT).replaceFirst("(?i)^(?:the|a|an) ","");
   ordered.add(raw);
   if(fractionKey(raw).contains("oneandhalf")){
    String stem=fractionKey(raw).replace("oneandhalf","").trim();
    ordered.add(stem+" 1½");ordered.add(stem+" 1 1/2");ordered.add(stem+" 1.5");ordered.add(stem);
   }
+  ordered.add(primary);
   // For a misspelling, a short prefix can recover real catalog records.
   String first=primary.split(" ")[0];
   if(first.length()>=5)ordered.add(first.substring(0,4));
