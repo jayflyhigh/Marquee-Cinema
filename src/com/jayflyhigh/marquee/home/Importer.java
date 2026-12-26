@@ -80,7 +80,7 @@ public class Importer {
   // headline. Prefer the actual Movie/TVSeries schema, and do not pick
   // one of multiple unrelated titles just because the page lists them.
   List<JSONObject> matching=new ArrayList<>();
-  for(JSONObject j:nodes){String name=MovieTitle.clean(str(j,"name"),d.location(),site);if(!name.isEmpty()&&!m.title.isEmpty()&&(matches(m.title,name)||CoverSearch.movieAliasMatches(m.title,name)))matching.add(j);}
+  for(JSONObject j:nodes){String name=MovieTitle.clean(str(j,"name"),d.location(),site);if(!name.isEmpty()&&!m.title.isEmpty()&&(matches(m.title,name)||CatalogMetadata.sameTitle(m.title,name)||CoverSearch.movieAliasMatches(m.title,name)))matching.add(j);}
   List<JSONObject> candidates=!matching.isEmpty()?matching:(!verify&&nodes.size()==1||m.title.isEmpty()&&nodes.size()==1?nodes:Collections.emptyList());
   for(JSONObject j:candidates){String name=MovieTitle.clean(str(j,"name"),d.location(),site);if(name.isEmpty())continue;
    String originalTitle=m.title,originalRelease=m.release;String actualDate=str(j,"datePublished");
@@ -112,7 +112,7 @@ public class Importer {
  }
  static String linkTo(Document d,String host,String pattern){for(Element a:d.select("a[href]")){String s=a.absUrl("href");try{Uri u=Uri.parse(s);if(u.getPath()!=null&&u.getPath().equals("/url")){String q=u.getQueryParameter("q");if(q==null)q=u.getQueryParameter("url");if(q!=null)s=q;}URL v=new URL(s);if((v.getHost().equals(host)||v.getHost().endsWith("."+host))&&v.getPath().matches(pattern)&&goodUrl(s))return s.split("#")[0].split("\\?")[0];}catch(Exception ignored){}}return "";}
  private void wiki(Document d,Movie m,URLs imgs,boolean direct){
-  Element inf=d.selectFirst("table.infobox");if(inf==null)return;String title=text(inf.selectFirst("th.infobox-above, caption"));if(title.isEmpty())title=text(d.selectFirst("h1"));String plain=MovieTitle.clean(title,d.location(),MovieTitle.siteName(d));if(!direct&&!matches(m.title,plain)&&!(CoverSearch.movieAliasMatches(m.title,plain)&&inf.text().toLowerCase(Locale.ROOT).contains("directed by")))return;
+  Element inf=d.selectFirst("table.infobox");if(inf==null)return;String title=text(inf.selectFirst("th.infobox-above, caption"));if(title.isEmpty())title=text(d.selectFirst("h1"));String plain=MovieTitle.clean(title,d.location(),MovieTitle.siteName(d));if(!direct&&!matches(m.title,plain)&&!CatalogMetadata.sameTitle(m.title,plain)&&!(CoverSearch.movieAliasMatches(m.title,plain)&&inf.text().toLowerCase(Locale.ROOT).contains("directed by")))return;
   String wikiRelease="";for(Element row:inf.select("tr"))if(text(row.selectFirst("th")).toLowerCase(Locale.ROOT).contains("release date")){wikiRelease=text(row.selectFirst("td")).replaceAll("\\[\\d+\\]","");break;}
   if(!direct&&(!inf.text().toLowerCase(Locale.ROOT).contains("directed by")||!PosterSearch.matchingYear(m.title,m.release,wikiRelease)))return;
   String intro="";for(Element p:d.select(".mw-parser-output > p, section > p")){String s=p.text().replaceAll("\\[\\d+\\]","").trim();if(s.length()>75&&s.toLowerCase(Locale.ROOT).contains("film")){intro=s;break;}}
@@ -484,6 +484,45 @@ public class Importer {
  /** Every share source gets this same title/year-based enrichment. The
   * initial shared page can seed fields, but cannot exclude missing ratings,
   * runtimes or release dates from the standard public-page lookup. */
+ // The official movie-only iTunes Search API returns structured facts in
+ // one small response without relying on a site's changing HTML or JS.
+ // Do not request or use any preview media or store artwork.
+ private static final Map<String,AppleResponse> APPLE_CACHE=new LinkedHashMap<String,AppleResponse>(24,.75f,true){
+  @Override protected boolean removeEldestEntry(Map.Entry<String,AppleResponse> eldest){return size()>24;}
+ };
+ private static final class AppleResponse{
+  final List<CatalogMetadata.Entry> entries;final long expires;
+  AppleResponse(List<CatalogMetadata.Entry> entries){this.entries=entries;expires=System.currentTimeMillis()+300000;}
+ }
+ static List<CatalogMetadata.Entry> appleEntries(String json)throws Exception{
+  JSONArray results=new JSONObject(json).optJSONArray("results");
+  List<CatalogMetadata.Entry> entries=new ArrayList<>();
+  if(results==null)return entries;
+  for(int i=0;i<results.length()&&i<50;i++){
+   JSONObject item=results.optJSONObject(i);if(item==null||!"feature-movie".equals(item.optString("kind")))continue;
+   String description=MovieDetails.synopsis(Jsoup.parse(item.optString("longDescription")).text());
+   if(description.isEmpty())description=Jsoup.parse(item.optString("shortDescription")).text();
+   entries.add(new CatalogMetadata.Entry(item.optString("trackId"),item.optString("trackName"),item.optString("kind"),
+      item.optString("releaseDate"),description,item.optString("primaryGenreName"),
+      item.optString("contentAdvisoryRating"),item.optLong("trackTimeMillis")));
+  }
+  return entries;
+ }
+ public static void clearAppleCache(String title){
+  synchronized(APPLE_CACHE){APPLE_CACHE.remove(CatalogMetadata.searchUrl(title));}
+ }
+ private MovieDetails appleMetadata(String title,String release)throws Exception{
+  String url=CatalogMetadata.searchUrl(title);
+  AppleResponse response;
+  synchronized(APPLE_CACHE){response=APPLE_CACHE.get(url);}
+  if(response==null||response.expires<System.currentTimeMillis()){
+   byte[] json=NetworkSafety.download(url,"MarqueeCinema/3.2","application/json",1000000,3500);
+   response=new AppleResponse(appleEntries(new String(json,"UTF-8")));
+   synchronized(APPLE_CACHE){APPLE_CACHE.put(url,response);}
+  }
+  CatalogMetadata.Entry result=CatalogMetadata.choose(response.entries,title,release);
+  return result==null?new MovieDetails("",""):result.details();
+ }
  private MovieDetails imdbMetadata(String url,String title,String release)throws Exception{
   Movie probe=new Movie();probe.title=title;probe.release=release;
   if(!structured(get(url),probe,new URLs(),true))return new MovieDetails("","");
@@ -509,6 +548,7 @@ public class Importer {
  public MovieDetails findMetadata(String title,String release,String sharedLink,String knownImdb,MovieDetails existing,Consumer<MovieDetails> progress){
   if(title==null||title.trim().isEmpty()||!existing.needsMore())return existing;
   List<ParallelLookup.Source<MovieDetails>> sources=new ArrayList<>();
+  sources.add(publish->publish.accept(appleMetadata(title,release)));
   // Google, TMDB, RT, IMDb and Wikipedia are independent. Every verified
   // response can fill a gap without waiting for another site's timeout.
   sources.add(publish->{
@@ -533,6 +573,16 @@ public class Importer {
    }
   });
   sources.add(publish->{
+   // Try the normal movie slug directly when the catalog search is blocked.
+   String slug=PosterSearch.cleanTitle(title).toLowerCase(Locale.ROOT).replaceAll("[’']","").replaceAll("[^a-z0-9]+","_").replaceAll("^_|_$","");
+   if(!slug.isEmpty())try{
+    String url="https://www.rottentomatoes.com/m/"+slug;
+    MovieDetails data=MovieDetails.rottenTomatoes(publicImageResults(url),title,url);
+    String expected=PosterSearch.releaseYear(title,release),actual=PosterSearch.releaseYear("",data.release);
+    if(!expected.isEmpty()&&expected.equals(actual)&&!data.empty()){
+     publish.accept(data);if(!data.needsMore())return;
+    }
+   }catch(Exception ignored){}
    List<String> links=FilmGallery.rtLinks(publicImageResults(FilmGallery.rtSearchUrl(title)),title,release);
    if(links.size()==1){String url=links.get(0).replaceFirst("/pictures$","");
     publish.accept(MovieDetails.rottenTomatoes(publicImageResults(url),title,url));

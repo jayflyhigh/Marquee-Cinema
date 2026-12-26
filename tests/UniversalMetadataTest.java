@@ -41,6 +41,7 @@ public class UniversalMetadataTest {
   check(MovieDetails.runtime("Unknown").isEmpty()&&MovieDetails.runtime("2026").isEmpty(),"Reject bogus runtime");
   check(MovieDetails.releaseDate("07/31/2026 (US)").equals("Jul 31, 2026"),"TMDB numeric release date converted");
   check(MovieDetails.releaseDate("2026-12-18").equals("Dec 18, 2026"),"ISO release date");
+  check(MovieDetails.releaseDate("2018-11-09T08:00:00Z").equals("Nov 9, 2018"),"ISO catalog timestamp retains full date");
   check(MovieDetails.betterRelease("2026","Dec 18, 2026").equals("Dec 18, 2026"),"Replace year-only with precise date");
   check(MovieDetails.betterRelease("2026","Dec 18, 2020").equals("2026"),"Never change year-only to another film year");
   check(MovieDetails.betterRelease("Dec 18, 2026","Jul 31, 2026").equals("Dec 18, 2026"),"Existing full date preserved");

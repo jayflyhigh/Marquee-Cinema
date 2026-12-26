@@ -50,11 +50,12 @@ public class AutoRetryShowtimeTest {
   check(gate.begin("three",16000),"Foreground target can proceed when worker available");
   gate.finish("two","two",false,false,16000);gate.finish("three","three",false,false,16000);
   long t=0;
-  for(int i=0;i<12;i++){check(gate.begin("missing",t),"Repeated automatic follow-up "+i);gate.finish("missing","missing",true,false,t);t=gate.next("missing");}
-  check(t>600000,"Persistent unavailable metadata uses long backoff, not a tight loop");
-  check(gate.begin("missing",t),"Unavailable details will keep checking while active");
+  for(int i=0;i<3;i++){check(gate.begin("missing",t),"Bounded automatic follow-up "+i);gate.finish("missing","missing",true,false,t);if(i<2)t=gate.next("missing");}
+  check(gate.exhausted("missing")&&!gate.begin("missing",Long.MAX_VALUE),"No endless unavailable lookup");
+  check(gate.begin("missing",t,true),"Explicit retry bypasses the exhausted gate");
+  check(!gate.begin("missing",t,true),"Explicit retry cannot duplicate an active request");
   gate.finish("missing","missing",true,false,t);
-  check(gate.next("missing")-t==300000,"Backoff capped at five minutes");
+  check(!gate.exhausted("missing")&&gate.next("missing")==t+2000,"Manual retry gets fresh retry budget");
   MetadataRetry stale=new MetadataRetry();
   check(stale.begin("old",0)&&stale.begin("new",0),"Different identity jobs can overlap");
   stale.finish("old","new",true,true,10);

@@ -52,8 +52,8 @@ public class MainActivity extends Activity {
   else if(draft!=null&&("showtimes".equals(stage)||"tickets".equals(stage)||"artwork".equals(stage)))target=draft;
   else if("home".equals(stage)&&!metadataFollowId.isEmpty())target=savedById(metadataFollowId);
   boolean needs=target!=null&&!target.title.trim().isEmpty()&&Importer.detailsOf(target).needsMore();
-  if(needs)requestMetadata(target,false);
-  clockHandler.postDelayed(this,needs?1000:10000);
+  if(needs&&!metadataRetry.exhausted(metadataKey(target)))requestMetadata(target,false);
+  clockHandler.postDelayed(this,needs&&!metadataRetry.exhausted(metadataKey(target))?1000:10000);
  }};
  @Override public void onCreate(Bundle state){
   super.onCreate(state);SafeArea.configure(getWindow());getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);prefs=getSharedPreferences("marquee",MODE_PRIVATE);load();homePosition=prefs.getInt("homePosition",0);homeOffset=prefs.getInt("homeOffset",0);homeGenre=activeGenre;if(state==null)state=restoreDraft();
@@ -610,13 +610,15 @@ public class MainActivity extends Activity {
 
   TextView about=text("ABOUT THE MOVIE",12,RECEIPT_WINE,true);about.setLetterSpacing(.08f);add(body,about);space(body,5);
   boolean hasDescription=MovieDetails.hasDescription(m.description);
-  TextView description=text(hasDescription?m.description.trim():"Looking for the movie description automatically…",15,hasDescription?RECEIPT_INK:RECEIPT_MUTED,false);description.setLineSpacing(dp(3),1);add(body,description);
+  TextView description=text(hasDescription?m.description.trim():(metadataRunning(m)?"Finding movie description…":"Description not available yet."),15,hasDescription?RECEIPT_INK:RECEIPT_MUTED,false);description.setLineSpacing(dp(3),1);add(body,description);
   if(!hasDescription){
    TextView enter=text("Add description",14,RECEIPT_WINE,true);pad(enter,0,10,0,10);enter.setOnClickListener(v->promptDescription(m,false));add(body,enter);
   }
   if(Importer.detailsOf(m).needsMore()){
-   TextView rest=text("Checking for missing movie information automatically.",13,RECEIPT_MUTED,false);
+   boolean searching=metadataRunning(m);
+   TextView rest=text(searching?"Finding movie details…":"Some movie details are unavailable.",13,RECEIPT_MUTED,false);
    pad(rest,0,10,0,5);add(body,rest);
+   if(!searching){TextView retry=text("Retry movie details",14,RECEIPT_WINE,true);pad(retry,0,8,0,8);retry.setOnClickListener(v->requestMetadata(m,true));add(body,retry);}
   }
   space(body,12);
   // A physical receipt-inspired scalloped edge, created at the actual width.
@@ -1088,8 +1090,12 @@ public class MainActivity extends Activity {
   CharSequence metadata=info();if(metadata.length()>0){space(detailSummary,6);add(detailSummary,text(metadata,13,MUTED,false));}
   String release=MovieFormat.release(draft.release);if(!release.isEmpty()){space(detailSummary,5);add(detailSummary,text("Released "+release,12,MUTED,false));}
   if(MovieDetails.hasDescription(draft.description)){TextView desc=text(draft.description,14,MUTED,false);desc.setLineSpacing(dp(3),1);add(detailText,desc);}
-  else{add(detailText,text("Finding movie description…",14,MUTED,false));space(detailText,8);add(detailText,button("Add description",false,()->promptDescription(draft,false)));}
-  if(Importer.detailsOf(draft).needsMore()){space(detailText,8);add(detailText,text("Updating movie details…",13,ACCENT,false));}
+  else{add(detailText,text(metadataRunning(draft)?"Finding movie description…":"Description not available yet.",14,MUTED,false));space(detailText,8);add(detailText,button("Add description",false,()->promptDescription(draft,false)));}
+  if(Importer.detailsOf(draft).needsMore()){
+   space(detailText,8);boolean searching=metadataRunning(draft);
+   add(detailText,text(searching?"Finding movie details…":"Some movie details are unavailable.",13,ACCENT,false));
+   if(!searching){space(detailText,6);add(detailText,button("Retry movie details",false,()->requestMetadata(draft,true)));}
+  }
  }
  private void renderDateRail(){
   dateRail.removeAllViews();LocalDate today=LocalDate.now();LocalDate start=day.isAfter(today.plusDays(3))?day:today;if(start.isAfter(today.plusDays(727)))start=today.plusDays(727);
@@ -1239,7 +1245,12 @@ public class MainActivity extends Activity {
  private String artworkKey(Movie movie,String kind){return movie.id+"|"+movie.title+"|"+PosterSearch.releaseYear(movie.title,movie.release)+"|"+kind;}
  private boolean artworkPending(Movie movie,String kind){return movie!=null&&activeArtwork.contains(artworkKey(movie,kind));}
  private String metadataKey(Movie m){return m.id+"|"+m.title+"|"+PosterSearch.releaseYear(m.title,m.release);}
- private boolean metadataPending(Movie m){return m!=null&&Importer.detailsOf(m).needsMore()&&!m.title.trim().isEmpty();}
+ private boolean metadataRunning(Movie m){
+  if(m==null)return false;String prefix=m.id+"|"+m.title+"|";
+  for(String active:metadataTokens.keySet())if(active.startsWith(prefix))return true;
+  return false;
+ }
+ private boolean metadataPending(Movie m){return metadataRunning(m);}
  private boolean metadataCurrent(Movie movie,String id,String title,String release,String link){
   if(movie==null||!movie.id.equals(id)||!movie.title.equals(title)||!movie.link.equals(link))return false;
   String oldYear=PosterSearch.releaseYear(title,release),year=PosterSearch.releaseYear(title,movie.release);
@@ -1251,14 +1262,17 @@ public class MainActivity extends Activity {
   if(!existing.needsMore())return;
   String prefix=movie.id+"|"+movie.title+"|";
   for(String active:metadataTokens.keySet())if(active.startsWith(prefix))return;
-  String key=metadataKey(movie);if(!metadataRetry.begin(key,android.os.SystemClock.elapsedRealtime()))return;
+  String key=metadataKey(movie);if(!metadataRetry.begin(key,android.os.SystemClock.elapsedRealtime(),force))return;
   String id=movie.id,title=movie.title,release=movie.release,link=movie.link,imdb=movie.imdbUrl;
   Object token=new Object();metadataTokens.put(key,token);
+  if(force)Importer.clearAppleCache(movie.title);
+  if("showtimes".equals(stage)&&detailText!=null&&detailText.isAttachedToWindow())renderMetadataHeader();
+  else if("receipt".equals(stage)&&receiptView!=null&&receiptView.isAttachedToWindow()&&movie.id.equals(receiptId))refreshReceipt(movie.id);
   boolean[] changed={false}; // read/written only on the UI thread
   lookupJobs.put(key,metadataPool.submit(()->{
    MovieDetails details=existing;
    try{details=new Importer(this).findMetadata(title,release,link,imdb,existing,partial->runOnUiThread(()->
-    acceptMetadata(key,token,id,title,release,link,partial,false,changed)));}catch(Exception ignored){}
+    acceptMetadata(key,token,id,title,release,link,partial,false,changed)));}catch(Exception | LinkageError ignored){}
    final MovieDetails result=details;
    runOnUiThread(()->acceptMetadata(key,token,id,title,release,link,result,true,changed));
   }));
@@ -1282,8 +1296,9 @@ public class MainActivity extends Activity {
    metadataRetry.finish(key,nextKey,updated!=null&&Importer.detailsOf(updated).needsMore(),progress[0],android.os.SystemClock.elapsedRealtime());
   }
   if(savedChanged)requestArtwork(saved,false);
-  if(draftChanged){requestArtwork(draft,false);renderMetadataHeader();}
-  if("receipt".equals(stage)&&savedChanged)refreshReceipt(id);
+  if(draftChanged)requestArtwork(draft,false);
+  if(draftChanged||(finished&&metadataCurrent(draft,id,title,release,link)))renderMetadataHeader();
+  if("receipt".equals(stage)&&(savedChanged||(finished&&metadataCurrent(saved,id,title,release,link))))refreshReceipt(id);
   else if("home".equals(stage)&&savedChanged){if(genreChanged)home();else refreshHomeRows();}
  }
  private boolean applyMetadata(Movie m,MovieDetails result){

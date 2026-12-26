@@ -97,6 +97,22 @@ public final class V32Instrumentation extends Instrumentation {
    }
    check(originalSaved!=null&&originalSaved.getInt("minute")==originalMinute,"original screening time preserved");
    check(additional!=null&&additional.getInt("minute")==1277,"second screening has independent ID and time");
+   // Exercise Android's actual JSONObject catalog parser with a movie-only
+   // payload containing the correct film and an unrelated media result.
+   ClassLoader catalogLoader=activity.getClassLoader();
+   Class<?> importerType=catalogLoader.loadClass("com.jayflyhigh.marquee.home.Importer");
+   java.lang.reflect.Method apple=importerType.getDeclaredMethod("appleEntries",String.class);apple.setAccessible(true);
+   JSONObject appleFilm=new JSONObject().put("kind","feature-movie").put("trackId",101).put("trackName","Dr. Seuss' The Grinch")
+      .put("releaseDate","2018-11-09T08:00:00Z").put("primaryGenreName","Animation").put("contentAdvisoryRating","PG")
+      .put("trackTimeMillis",5160000).put("longDescription","A fictional test synopsis for the catalog fixture.");
+   JSONArray appleResults=new JSONArray().put(new JSONObject().put("kind","album")).put(appleFilm);
+   java.util.List<?> records=(java.util.List<?>)apple.invoke(null,new JSONObject().put("results",appleResults).toString());
+   check(records.size()==1,"movie-only JSON parser");
+   Class<?> catalog=catalogLoader.loadClass("com.jayflyhigh.marquee.home.CatalogMetadata");
+   Object record=catalog.getMethod("choose",java.util.List.class,String.class,String.class).invoke(null,records,"The Grinch","2018");
+   check(record!=null,"2018 identity matches catalog prefix");
+   Object details=record.getClass().getMethod("details").invoke(record);
+   check(!(Boolean)details.getClass().getMethod("needsMore").invoke(details),"one catalog response completes all movie fields");
    // Validate portable archive round trip without leaving the test device.
    ClassLoader loader=activity.getClassLoader();
    Class<?> movieType=loader.loadClass("com.jayflyhigh.marquee.home.Movie");

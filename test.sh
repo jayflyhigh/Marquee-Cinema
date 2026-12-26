@@ -84,3 +84,6 @@ java -cp build/tests com.jayflyhigh.marquee.home.PrinterVolumeTest
 
 javac -d build/tests src/com/jayflyhigh/marquee/home/ParallelLookup.java tests/ParallelLookupTest.java
 java -cp build/tests ParallelLookupTest
+
+javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/CatalogMetadata.java tests/CatalogMetadataTest.java
+java -cp build/tests:libs/jsoup-1.24.1.jar CatalogMetadataTest
