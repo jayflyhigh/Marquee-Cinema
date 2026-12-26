@@ -91,7 +91,7 @@ java -cp build/tests:libs/jsoup-1.24.1.jar CatalogMetadataTest
 javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/MovieFactsCache.java tests/UnifiedMetadataTest.java
 java -cp build/tests:libs/jsoup-1.24.1.jar com.jayflyhigh.marquee.home.UnifiedMetadataTest
 
-javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/MovieSuggestions.java tests/MovieSuggestionsTest.java
+javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/SearchIntelligence.java src/com/jayflyhigh/marquee/home/MovieSuggestions.java tests/MovieSuggestionsTest.java
 java -cp build/tests:libs/jsoup-1.24.1.jar com.jayflyhigh.marquee.home.MovieSuggestionsTest
 
 javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/SuggestionPoster.java tests/SuggestionPosterTest.java

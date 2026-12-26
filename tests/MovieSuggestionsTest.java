@@ -63,6 +63,17 @@ public final class MovieSuggestionsTest {
   check(!cache.fresh("matrix reload"),"different input is not marked complete");
   MovieSuggestions.Option enriched=new MovieSuggestions.Option(matrix.title,matrix.year,matrix.imdb,matrix.tmdb,matrix.link,matrix.poster,matrix.localPoster,new MovieDetails("A new synopsis","Drama","","",matrix.year),matrix.priority);
   check(MovieSuggestions.sameVisuals(Collections.singletonList(matrix),Collections.singletonList(enriched))&&!MovieSuggestions.sameResults(Collections.singletonList(matrix),Collections.singletonList(enriched)),"metadata-only changes do not require a list redraw");
+  MovieSuggestions.Option bttf=new MovieSuggestions.Option("Back to the Future","1985","https://www.imdb.com/title/tt0088763/","","","","",new MovieDetails("A teenager travels through time in a car.","Science Fiction","","116","1985"),2,Arrays.asList("BTTF"),new SearchIntelligence.Data("Michael J. Fox|Christopher Lloyd|Robert Zemeckis","teenager time travel car 1955","Back to the Future",100));
+  MovieSuggestions.Option other=movie("Future World","2018","tt5737536");
+  check(MovieSuggestions.score("bttf",bttf)>250,"initials and aliases");
+  check(MovieSuggestions.score("movies with Christopher Lloyd",bttf)>0,"actor intent");
+  check(MovieSuggestions.score("films directed by Robert Zemeckis",bttf)>0,"director intent");
+  check(MovieSuggestions.score("Back to the Future with Christopher Lloyd",bttf)>350,"mixed title and actor");
+  check(MovieSuggestions.score("movie about teenager time travel car",bttf)>0,"plot intent");
+  check(MovieSuggestions.score("movie about teenager time travel car",other)==0,"plot evidence rejection");
+  check(MovieSuggestions.score("Back to the Future 1999",bttf)==0,"wrong year still excluded");
+  check(SearchIntelligence.phoneticMatch("nite","night"),"sounds-like spelling");
+  check(SearchIntelligence.ftsTerms("matrix OR * \"")!=null,"safe full text query");
   // Compare the prepared scorer against the existing import matcher on
   // exact, fuzzy, alias, numeric title and year-sensitive queries.
   for(String q:Arrays.asList("matrix","matrx","matrix 1999","matrix re","dune 3","grinch","wonder woman 1984","brand new day","king lion","lion king 1/2"))

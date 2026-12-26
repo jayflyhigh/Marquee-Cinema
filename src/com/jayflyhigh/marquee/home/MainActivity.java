@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
   clockHandler.postDelayed(this,needs&&!metadataRetry.exhausted(metadataKey(target))?1000:10000);
  }};
  @Override public void onCreate(Bundle state){
-  super.onCreate(state);SafeArea.configure(getWindow());getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);prefs=getSharedPreferences("marquee",MODE_PRIVATE);load();suggestionPool.submit(()->new Importer(MainActivity.this).warmSearchCatalog());homePosition=prefs.getInt("homePosition",0);homeOffset=prefs.getInt("homeOffset",0);homeGenre=activeGenre;if(state==null)state=restoreDraft();
+  super.onCreate(state);SafeArea.configure(getWindow());getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);prefs=getSharedPreferences("marquee",MODE_PRIVATE);load();pool.submit(()->{new Importer(MainActivity.this).warmSearchCatalog();runOnUiThread(()->{if(!isDestroyed()&&movieSearch!=null)movieSearch.refresh();});});CatalogUpdateJob.schedule(this);homePosition=prefs.getInt("homePosition",0);homeOffset=prefs.getInt("homeOffset",0);homeGenre=activeGenre;if(state==null)state=restoreDraft();
   pendingReminderId=state==null?"":state.getString("pendingReminderId","");metadataFollowId=state==null?"":state.getString("metadataFollowId","");lastExactPermission=MovieReminders.exactAllowed(this);scheduleCleanup();
   if(state!=null&&state.containsKey("receiptId")){Movie saved=savedById(state.getString("receiptId",""));if(saved!=null){receiptScroll=state.getInt("receiptScroll",0);renderReceipt(saved);return;}}
   if(state!=null&&state.containsKey("draft"))try{returnReceiptId=state.getString("returnReceiptId","");draft=new Movie(new JSONObject(state.getString("draft")));day=LocalDate.parse(state.getString("day"));if(day.isBefore(LocalDate.now()))day=LocalDate.now();location=state.getString("location",LocationChoices.first(locations));selectedMinute=state.getInt("minute",-1);showPm=state.getBoolean("showPm",Schedule.preferredPeriod(day,selectedMinute,LocalDateTime.now()));counts=state.getIntArray("counts");if(counts==null)counts=new int[]{0,0,0};showScroll=state.getInt("scroll",0);pendingImage="poster";requestArtwork(draft,false);if("tickets".equals(state.getString("stage"))&&selectedMinute>=0)tickets();else showtimes();handleIntent(getIntent());return;}catch(Exception ignored){}
@@ -328,6 +328,7 @@ public class MainActivity extends Activity {
    LinearLayout screen=vertical();screen.setBackgroundColor(BG);safe.addView(screen,new LinearLayout.LayoutParams(-1,-1));
    LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);pad(header,16,8,8,6);
    header.addView(text("Add a movie",23,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+   TextView catalog=text("Catalog",13,ACCENT,true);pad(catalog,8,10,8,10);catalog.setMinHeight(dp(44));catalog.setGravity(Gravity.CENTER);catalog.setOnClickListener(v->catalogDialog());header.addView(catalog);
    TextView google=text("Google",13,ACCENT,true);pad(google,12,10,12,10);google.setMinHeight(dp(44));google.setGravity(Gravity.CENTER);
    google.setContentDescription("Search Google instead");google.setFocusable(true);google.setOnClickListener(v->{dismiss();openLink("https://www.google.com/");});header.addView(google);
    header.addView(iconButton("×","Close movie search",this::dismiss));add(screen,header);divider(screen);
@@ -335,11 +336,11 @@ public class MainActivity extends Activity {
    list=new ListView(MainActivity.this);list.setContentDescription("Movie suggestions");list.setDivider(new ColorDrawable(LINE));list.setDividerHeight(dp(1));list.setCacheColorHint(Color.TRANSPARENT);list.setVerticalScrollBarEnabled(true);
    list.setPadding(dp(14),0,dp(14),0);list.setClipToPadding(false);
    results.addView(list,new FrameLayout.LayoutParams(-1,-1));
-   status=text("Type a movie title to see suggestions.",15,MUTED,false);status.setGravity(Gravity.CENTER);pad(status,28,12,28,12);results.addView(status,new FrameLayout.LayoutParams(-1,-1));
+   status=text("Search by title, actor, director or plot.",15,MUTED,false);status.setGravity(Gravity.CENTER);pad(status,28,12,28,12);results.addView(status,new FrameLayout.LayoutParams(-1,-1));
    adapter=new SuggestionAdapter();list.setAdapter(adapter);list.setEmptyView(status);
    divider(screen);
    LinearLayout footer=horizontal();footer.setGravity(Gravity.CENTER_VERTICAL);footer.setBackgroundColor(PANEL);pad(footer,14,10,14,10);
-   query=editField("Movie title or link",initial,false);
+   query=editField("Title, actor, plot or link",initial,false);
    query.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
    query.setSingleLine(true);query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH|android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
    query.setContentDescription("Search movie title or link");
@@ -372,6 +373,16 @@ public class MainActivity extends Activity {
    });
    dialog.setOnDismissListener(d->{cancelPending();if(movieSearch==this){movieSearch=null;suggestionPosters.retain(Collections.emptyList());}});
   }
+  void catalogDialog(){
+   OfflineMovieCatalog catalog=OfflineMovieCatalog.get(MainActivity.this);
+   String message=catalog.ready()?String.format(Locale.US,"%,d movies available offline.",catalog.size()):"Preparing the offline movie catalog…";
+   if(catalog.lastUpdate()>0)message+="\nLast refreshed: "+new java.text.SimpleDateFormat("MMM d, yyyy",Locale.US).format(new Date(catalog.lastUpdate()));
+   message+="\nTitles and alternate names are available offline. Posters and full details are added as you search. Weekly updates run on Wi-Fi.";
+   new AlertDialog.Builder(MainActivity.this).setTitle("Movie catalog").setMessage(message).setNegativeButton("Close",null).setPositiveButton("Refresh catalog",(d,w)->{
+    Toast.makeText(MainActivity.this,"Updating movie catalog…",Toast.LENGTH_SHORT).show();
+    pool.submit(()->{try{int n=catalog.refresh();runOnUiThread(()->{if(isDestroyed())return;Toast.makeText(MainActivity.this,n+" movie records checked",Toast.LENGTH_SHORT).show();if(movieSearch==this)refresh();});}catch(Exception e){runOnUiThread(()->Toast.makeText(MainActivity.this,"Update unavailable. Your offline catalog is unchanged.",Toast.LENGTH_LONG).show());}});
+   }).show();
+  }
   void open(){
    dialog.show();Window w=dialog.getWindow();if(w!=null)w.setLayout(-1,-1);
    query.requestFocus();query.setSelection(query.length());
@@ -400,6 +411,11 @@ public class MainActivity extends Activity {
   void submit(){
    String value=query.getText().toString().trim();
    if(value.isEmpty()){query.setError("Enter a movie title or link");return;}
+   if(Importer.findUrl(value).isEmpty()&&visibleGeneration==generation&&adapter.getCount()>0){
+    MovieSuggestions.Option first=adapter.getItem(0);
+    if(MovieSuggestions.score(value,first)>=280){dismiss();selectMovieSuggestion(first);return;}
+    if(SearchIntelligence.parse(value).descriptive()){status.setText("Choose a matching film from the results.");return;}
+   }
    dismiss();importMovie(Importer.findUrl(value).isEmpty()?ShareImport.typedSearch(value):value);
   }
   // Worker-confined; rebuild once per opened sheet instead of per character.
@@ -418,7 +434,7 @@ public class MainActivity extends Activity {
    visibleGeneration=version;
    adapter.replace(ranked);
    String message;
-   if(input.isEmpty())message=failed?"Try another word or add the release year.":"Type a movie title to see suggestions.";
+   if(input.isEmpty())message=failed?"Try another word or add the release year.":"Search by title, actor, director or plot.";
    else if(!Importer.findUrl(input).isEmpty())message="Tap Find to import this link.";
    else if(!MovieSuggestions.online(input))message="Tap Find to search for this movie.";
    else message=loading?"Finding movies…":"No suggestions. Tap Find to search anyway.";
@@ -466,11 +482,14 @@ public class MainActivity extends Activity {
    public long getItemId(int position){return position;}
    public View getView(int position,View convert,ViewGroup parent){
     SuggestionRow row=convert instanceof SuggestionRow?(SuggestionRow)convert:new SuggestionRow();
-    row.bind(getItem(position));return row;
+    MovieSuggestions.Option option=getItem(position);String label="";
+    if(position==0&&MovieSuggestions.score(query.getText().toString(),option)>=280)label="BEST MATCH";
+    else if(position==1){MovieSuggestions.Option best=getItem(0);label=!best.search.franchise.isEmpty()&&best.search.franchise.equals(option.search.franchise)?"RELATED MOVIES":"MORE RESULTS";}
+    row.bind(option,label);return row;
    }
   }
   private final class SuggestionRow extends LinearLayout{
-   final ImageView image;final TextView title,year;
+   final ImageView image;final TextView title,year,matchLabel;
    String boundSource="";
    SuggestionRow(){
     super(MainActivity.this);setOrientation(HORIZONTAL);setGravity(Gravity.CENTER_VERTICAL);setMinimumHeight(dp(82));pad(this,9,7,9,7);
@@ -480,12 +499,14 @@ public class MainActivity extends Activity {
     image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     poster.addView(image,new FrameLayout.LayoutParams(-1,-1));
     addView(poster,new LinearLayout.LayoutParams(dp(46),dp(69)));
-    title=text("",16,WHITE,true);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);pad(title,13,0,0,0);
-    addView(title,new LinearLayout.LayoutParams(0,-2,1));
+    LinearLayout titles=vertical();pad(titles,13,0,0,0);matchLabel=text("",10,ACCENT,true);matchLabel.setVisibility(View.GONE);add(titles,matchLabel);
+    title=text("",16,WHITE,true);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);add(titles,title);
+    addView(titles,new LinearLayout.LayoutParams(0,-2,1));
     year=text("",14,ACCENT,true);pad(year,12,0,6,0);addView(year,new LinearLayout.LayoutParams(-2,-2));
     addView(text("›",23,MUTED,false),new LinearLayout.LayoutParams(-2,-2));
    }
-   void bind(MovieSuggestions.Option option){
+   void bind(MovieSuggestions.Option option,String label){
+    matchLabel.setText(label);matchLabel.setVisibility(label.isEmpty()?View.GONE:View.VISIBLE);
     if(!option.title.contentEquals(title.getText()))title.setText(option.title);
     if(!option.year.contentEquals(year.getText()))year.setText(option.year);
     setTag(option);setContentDescription(option.title+", "+option.year);

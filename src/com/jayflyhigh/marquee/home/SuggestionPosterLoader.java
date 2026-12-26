@@ -1,6 +1,9 @@
 package com.jayflyhigh.marquee.home;
 
 import android.graphics.*;
+import android.content.Context;
+import java.io.*;
+import java.security.MessageDigest;
 import android.os.*;
 import android.util.LruCache;
 import android.widget.ImageView;
@@ -67,12 +70,16 @@ final class SuggestionPosterLoader {
    existing.targets.removeIf(t->t.view.get()==null||t.view.get()==view);
    existing.targets.add(new Target(view,token));return;
   }
+  final Context context=view.getContext().getApplicationContext();
   Request request=new Request(poster);request.targets.add(new Target(view,token));pending.put(url,request);
   try{
    request.job=workers.submit(()->{
     Bitmap result=null;
     try{
      if(!Thread.currentThread().isInterrupted()){
+      File disk=diskFile(context,url);
+      if(disk.isFile()){result=BitmapFactory.decodeFile(disk.getAbsolutePath());if(result!=null&&SuggestionPoster.portrait(result.getWidth(),result.getHeight()))disk.setLastModified(System.currentTimeMillis());else{result=null;disk.delete();}}
+      if(result==null){
       byte[] bytes=NetworkSafety.download(url,Importer.UA,"image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8",3*1024*1024,2500);
       BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
       BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
@@ -81,12 +88,31 @@ final class SuggestionPosterLoader {
        while(Math.max(bounds.outWidth,bounds.outHeight)/bounds.inSampleSize>480)bounds.inSampleSize*=2;
        if(!Thread.currentThread().isInterrupted())result=BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
       }
+      if(result!=null&&!Thread.currentThread().isInterrupted())saveDisk(disk,result);
+      }
      }
     }catch(Exception ignored){}
     final Bitmap image=result;
     main.post(()->finish(url,request,image));
    });
   }catch(RejectedExecutionException busy){pending.remove(url);}
+ }
+ private static final Object DISK_LOCK=new Object();
+ private static File diskFile(Context c,String url)throws Exception{
+  byte[] digest=MessageDigest.getInstance("SHA-256").digest(url.getBytes("UTF-8"));
+  StringBuilder name=new StringBuilder();for(byte b:digest)name.append(String.format(Locale.ROOT,"%02x",b&255));
+  return new File(new File(c.getFilesDir(),"search_posters"),name+".jpg");
+ }
+ private static void saveDisk(File file,Bitmap bmp){
+  synchronized(DISK_LOCK){
+   File dir=file.getParentFile();if(!dir.isDirectory()&&!dir.mkdirs())return;
+   File tmp=new File(dir,file.getName()+".tmp");
+   try(FileOutputStream out=new FileOutputStream(tmp)){if(!bmp.compress(Bitmap.CompressFormat.JPEG,85,out))return;}catch(IOException e){tmp.delete();return;}
+   if(!tmp.renameTo(file)){tmp.delete();return;}
+   File[] all=dir.listFiles((d,n)->n.endsWith(".jpg"));if(all==null)return;
+   long bytes=0;for(File f:all)bytes+=f.length();
+   if(bytes>64L*1024*1024){Arrays.sort(all,Comparator.comparingLong(File::lastModified));for(File f:all){if(bytes<=56L*1024*1024)break;long len=f.length();if(f.delete())bytes-=len;}}
+  }
  }
  private void finish(String url,Request request,Bitmap image){
   if(closed||pending.get(url)!=request)return;

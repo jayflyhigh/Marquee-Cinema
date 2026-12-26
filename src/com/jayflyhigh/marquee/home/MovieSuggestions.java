@@ -16,7 +16,8 @@ final class MovieSuggestions {
   final MovieDetails details;
   final int priority;
   final List<String> aliases;
-  final String normalizedTitle,identityTitle,imdbId,tmdbId;
+  final SearchIntelligence.Data search;
+  final String normalizedTitle,identityTitle,imdbId,tmdbId,titleInitials,titlePhonetics;
   final boolean valid;
   final List<String> identityKeys;
   final ShareImport.MatchProfile matchProfile;
@@ -29,10 +30,14 @@ final class MovieSuggestions {
    this(title,year,imdb,tmdb,link,poster,localPoster,details,priority,Collections.emptyList());
   }
   Option(String title,String year,String imdb,String tmdb,String link,String poster,String localPoster,MovieDetails details,int priority,Collection<String> aliases){
+   this(title,year,imdb,tmdb,link,poster,localPoster,details,priority,aliases,SearchIntelligence.Data.EMPTY);
+  }
+  Option(String title,String year,String imdb,String tmdb,String link,String poster,String localPoster,MovieDetails details,int priority,Collection<String> aliases,SearchIntelligence.Data search){
+   this.search=search;
    this.aliases=Collections.unmodifiableList(new ArrayList<>(aliases));
    this.title=title;this.year=year;this.imdb=imdb;this.tmdb=tmdb;this.link=link;this.poster=poster;this.localPoster=localPoster;
    this.details=details;this.priority=priority;
-   normalizedTitle=searchKey(title);identityTitle=PosterSearch.metadataTitleKey(title);
+   normalizedTitle=searchKey(title);identityTitle=PosterSearch.metadataTitleKey(title);titleInitials=SearchIntelligence.initials(title);titlePhonetics=SearchIntelligence.phonetics(title);
    matchProfile=new ShareImport.MatchProfile(title);
    List<ShareImport.MatchProfile> profiles=new ArrayList<>();
    List<String> normalized=new ArrayList<>();
@@ -69,11 +74,12 @@ final class MovieSuggestions {
    if(!primary.title.equals(secondary.title))aliases.add(secondary.title);
    String poster=first(primary.poster,secondary.poster),localPoster=first(primary.localPoster,secondary.localPoster);
    MovieDetails details=primary.details.fillVerified(secondary.details);
-   if(imdb.equals(primary.imdb)&&tmdb.equals(primary.tmdb)&&link.equals(primary.link)&&poster.equals(primary.poster)&&localPoster.equals(primary.localPoster)&&details.sameAs(primary.details)&&aliases.size()==primary.aliases.size())return primary;
-   return new Option(primary.title,primary.year,imdb,tmdb,link,poster,localPoster,details,primary.priority,aliases);
+   SearchIntelligence.Data search=primary.search.merge(secondary.search);
+   if(imdb.equals(primary.imdb)&&tmdb.equals(primary.tmdb)&&link.equals(primary.link)&&poster.equals(primary.poster)&&localPoster.equals(primary.localPoster)&&details.sameAs(primary.details)&&aliases.size()==primary.aliases.size()&&search.same(primary.search))return primary;
+   return new Option(primary.title,primary.year,imdb,tmdb,link,poster,localPoster,details,primary.priority,aliases,search);
   }
   boolean sameRecord(Option o){
-   return priority==o.priority&&title.equals(o.title)&&year.equals(o.year)&&imdb.equals(o.imdb)&&tmdb.equals(o.tmdb)&&link.equals(o.link)&&poster.equals(o.poster)&&localPoster.equals(o.localPoster)&&aliases.equals(o.aliases)&&details.sameAs(o.details);
+   return priority==o.priority&&title.equals(o.title)&&year.equals(o.year)&&imdb.equals(o.imdb)&&tmdb.equals(o.tmdb)&&link.equals(o.link)&&poster.equals(o.poster)&&localPoster.equals(o.localPoster)&&aliases.equals(o.aliases)&&details.sameAs(o.details)&&search.same(o.search);
   }
   boolean sameVisual(Option o){
    return title.equals(o.title)&&year.equals(o.year)&&poster.equals(o.poster)&&localPoster.equals(o.localPoster)&&imdbId.equals(o.imdbId)&&tmdbId.equals(o.tmdbId);
@@ -123,15 +129,29 @@ final class MovieSuggestions {
   final String hint,explicit,prefix,full,compactPrefix;
   final ShareImport.LiveMatcher matcher;
   final boolean numericPrefix;
-  Query(String input){
+  final SearchIntelligence.Intent intent;
+  final Query titleQuery;
+  Query(String input){this(input,true);}
+  Query(String input,boolean interpret){
    hint=MovieSuggestions.hint(input);
    java.util.regex.Matcher yearSuffix=java.util.regex.Pattern.compile("\\s+((?:19|20)\\d{2})$").matcher(hint);
    explicit=yearSuffix.find()?yearSuffix.group(1):"";
    prefix=hint.isEmpty()?"":searchKey(ShareImport.catalogQuery(hint));
    full=searchKey(hint);compactPrefix=prefix.replace(" ","");numericPrefix=prefix.matches(".*\\d.*");matcher=new ShareImport.LiveMatcher(hint);
+   intent=interpret?SearchIntelligence.parse(hint):new SearchIntelligence.Intent(hint,hint,"","");
+   titleQuery=interpret&&!intent.title.isEmpty()&&!intent.title.equals(hint)?new Query(intent.title,false):null;
   }
   int score(Option option){
    if(!option.valid()||hint.isEmpty())return 0;
+   if(!explicit.isEmpty()&&!explicit.equals(option.year)&&!option.normalizedTitle.equals(full))return 0;
+   int literal=coreScore(option);
+   if(literal>=350)return literal; // literal title beats accidental interpretation
+   int interpreted=titleQuery==null?literal:titleQuery.coreScore(option);
+   int contextual=SearchIntelligence.contextScore(intent,option,interpreted);
+   if(intent.descriptive())return contextual;
+   return Math.max(Math.max(literal,interpreted),contextual);
+  }
+  int coreScore(Option option){
    int best=scoreTitle(option.normalizedTitle,option.matchProfile,option.year);
    for(int i=0;i<option.aliasProfiles.size();i++)best=Math.max(best,Math.min(390,scoreTitle(option.normalizedAliases.get(i),option.aliasProfiles.get(i),option.year)));
    return best;
@@ -218,7 +238,9 @@ final class MovieSuggestions {
   // catalog relevance order, so the best-known version stays near the top.
   result.sort((a,b)->{
    int byScore=Integer.compare(b.score,a.score);
-   return byScore!=0?byScore:Integer.compare(b.option.priority,a.option.priority);
+   if(byScore!=0)return byScore;
+   int popularity=Integer.compare(b.option.search.popularity,a.option.search.popularity);
+   return popularity!=0?popularity:Integer.compare(b.option.priority,a.option.priority);
   });
   List<Option> options=new ArrayList<>();
   for(int i=0;i<Math.min(limit,result.size());i++)options.add(result.get(i).option);
@@ -260,7 +282,7 @@ final class MovieSuggestions {
  /** Primary query first; extra probes are deliberately bounded so a
   * single keystroke cannot fan out into dozens of near-identical requests. */
  static List<String> providerTerms(String input){
-  List<String> all=terms(input);if(all.isEmpty())return all;
+  List<String> all=terms(SearchIntelligence.parse(input).providerQuery());if(all.isEmpty())return all;
   String raw=all.get(0);
   LinkedHashSet<String> selected=new LinkedHashSet<>();
   selected.add(raw);

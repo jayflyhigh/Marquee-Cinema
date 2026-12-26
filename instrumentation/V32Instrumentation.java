@@ -24,6 +24,7 @@ public final class V32Instrumentation extends Instrumentation {
    Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(context.getPackageName(),"com.jayflyhigh.marquee.home.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
    activity=startActivitySync(intent);idle();
    check(stage().equals("home"),"launch Movies");
+   offlineCatalog();
    liveMovieSuggestions();
    printerVolumeSetting();
    posterGestures();
@@ -341,6 +342,16 @@ public final class V32Instrumentation extends Instrumentation {
   context.getSharedPreferences("marquee_reminders",0).edit().clear().commit();
  }
  /** Exercise the real View with pointer IDs, including lifting the first finger. */
+ private void offlineCatalog()throws Exception{
+  Class<?> type=Class.forName("com.jayflyhigh.marquee.home.OfflineMovieCatalog");Method get=type.getDeclaredMethod("get",Context.class);get.setAccessible(true);Object catalog=get.invoke(null,context);
+  invoke(catalog,"warm",new Class<?>[0]);check((Integer)invoke(catalog,"size",new Class<?>[0])>=5000,"bundled SQLite movie records");
+  for(String query:new String[]{"lion king 1/2","king lion 1.5","lion king 3 hakuna matata"}){
+   List<?> rows=(List<?>)invoke(catalog,"search",new Class<?>[]{String.class},query);
+   check(!rows.isEmpty()&&((String)field(rows.get(0),"imdb")).contains("tt0318403"),"offline correct canonical identity: "+query);
+  }
+  List<?> rows=(List<?>)invoke(catalog,"search",new Class<?>[]{String.class},"back to the future");
+  check(!rows.isEmpty()&&((String)field(rows.get(0),"imdb")).contains("tt0088763"),"offline classic movie identity");
+ }
  private void liveMovieSuggestions()throws Exception{
   main(()->{try{invoke(activity,"addMovieDialog",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});
   idle();

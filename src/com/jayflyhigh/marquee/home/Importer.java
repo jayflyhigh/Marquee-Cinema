@@ -153,10 +153,10 @@ public class Importer {
  private static final java.util.concurrent.ThreadPoolExecutor SEARCH_SOURCES=new java.util.concurrent.ThreadPoolExecutor(
   8,8,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.ArrayBlockingQueue<>(8),r->{Thread t=new Thread(r,"marquee-live-source");t.setDaemon(true);return t;});
  static List<MovieSuggestions.Option> cachedSuggestions(String query){return SUGGESTIONS.recent(query);}
- void warmSearchCatalog(){readIndex();}
+ void warmSearchCatalog(){readIndex();OfflineMovieCatalog.get(context).warm();}
  List<MovieSuggestions.Option> localSuggestions(String query,List<MovieSuggestions.Option> saved){
   MovieSuggestions.Catalog catalog=new MovieSuggestions.Catalog();
-  catalog.addAll(saved);catalog.addAll(SUGGESTIONS.candidates());catalog.addAll(readIndex());
+  catalog.addAll(saved);catalog.addAll(SUGGESTIONS.candidates());catalog.addAll(readIndex());catalog.addAll(OfflineMovieCatalog.get(context).search(query));
   return catalog.rank(query,MovieSuggestions.LIMIT);
  }
  /** Publish one fast wave and selectively probe spelling/franchise variants.
@@ -224,6 +224,21 @@ public class Importer {
     }
    });
   }
+  final SearchIntelligence.Intent intent=SearchIntelligence.parse(query);
+  if(!intent.person.isEmpty()||!intent.descriptive()&&terms.get(0).split(" ").length>=2&&seed.stream().noneMatch(o->MovieSuggestions.score(query,o)>=280)){
+   sources.add(publish->{try{List<MovieSuggestions.Option> credits=personMovies(intent.person.isEmpty()?intent.title:intent.person);if(!credits.isEmpty())publish.accept(credits);}catch(Exception ignored){}});
+  }
+  if(seed.stream().anyMatch(o->!o.imdbId.isEmpty()&&o.poster.isEmpty())){
+   sources.add(publish->{int attempts=0;for(MovieSuggestions.Option o:seed){
+    if(Thread.currentThread().isInterrupted()||attempts>=3)break;
+    if(o.imdbId.isEmpty()||!o.poster.isEmpty()||MovieSuggestions.score(query,o)<180)continue;
+    attempts++;
+    try{List<MovieSuggestions.Option> enriched=new ArrayList<>();for(ShareImport.Film film:filmCandidates(o.title)){
+     MovieSuggestions.Option candidate=MovieSuggestions.Option.imdb(film);
+     if(o.same(candidate)&&o.imdbId.equals(candidate.imdbId))enriched.add(o.merge(candidate));
+    }if(!enriched.isEmpty())publish.accept(enriched);}catch(Exception ignored){}
+   }});
+  }
   MovieSuggestions.Catalog results=new MovieSuggestions.Catalog();results.addAll(seed);
   // Retain unmatched cached identities for alias enrichment, not as visible hits.
   results.addAll(SUGGESTIONS.candidates());results.addAll(readIndex());
@@ -246,9 +261,41 @@ public class Importer {
    SUGGESTIONS.put(query,ranked,complete);
    // Show the final cards before updating the persistent catalog.
    if(!MovieSuggestions.sameResults(shown.get(0),ranked))progress.accept(ranked);
+   OfflineMovieCatalog.get(context).rememberLater(ranked);
    rememberIndex(ranked);
   }
   return ranked;
+ }
+ static List<MovieSuggestions.Option> recentCatalogMovies()throws Exception{
+  JSONObject r=wikiJson("https://www.wikidata.org/w/api.php?action=query&list=search&srnamespace=0&srlimit=50&srwhat=text&srsort=last_edit_desc&format=json&srsearch="+encode("haswbstatement:P31=Q11424 haswbstatement:P345"));
+  JSONArray hits=object(r,"query").optJSONArray("search");List<String> ids=new ArrayList<>();
+  if(hits!=null)for(int i=0;i<hits.length();i++){String id=hits.optJSONObject(i).optString("title");if(id.matches("Q[0-9]+"))ids.add(id);}
+  List<MovieSuggestions.Option> out=new ArrayList<>();
+  for(int i=0;i<ids.size();i+=20){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();List<String> slice=ids.subList(i,Math.min(i+20,ids.size()));out.addAll(wikiEntityOptions(slice,wikiEntities(slice)));}
+  return out;
+ }
+ private static List<MovieSuggestions.Option> personMovies(String name)throws Exception{
+  if(name.length()<5||name.length()>80||!name.contains(" "))return Collections.emptyList();
+  JSONObject response=wikiJson("https://www.wikidata.org/w/api.php?action=wbsearchentities&language=en&limit=5&format=json&search="+encode(name));
+  JSONArray hits=response.optJSONArray("search");if(hits==null)return Collections.emptyList();
+  String id="",label="";
+  for(int i=0;i<hits.length();i++){
+   JSONObject p=hits.optJSONObject(i);if(p==null)continue;
+   String candidate=p.optString("label"),desc=p.optString("description");
+   if(p.optString("id").matches("Q[0-9]+")&&desc.matches("(?is).*\\b(actor|actress|filmmaker|director|producer)\\b.*")&&SearchIntelligence.personMatches(name,candidate)){id=p.optString("id");label=candidate;break;}
+  }
+  if(id.isEmpty())return Collections.emptyList();
+  String sparql="SELECT DISTINCT ?film ?title ?imdb ?year ?links WHERE { ?film (wdt:P161|wdt:P57) wd:"+id+"; wdt:P345 ?imdb; wdt:P577 ?date; rdfs:label ?title; wikibase:sitelinks ?links. FILTER(LANG(?title)=\"en\" || LANG(?title)=\"mul\") BIND(YEAR(?date) AS ?year) } LIMIT 180";
+  JSONObject data=wikiJson("https://query.wikidata.org/sparql?format=json&query="+encode(sparql));JSONArray rows=object(data,"results").optJSONArray("bindings");
+  List<MovieSuggestions.Option> out=new ArrayList<>();if(rows==null)return out;
+  for(int i=0;i<rows.length();i++){
+   JSONObject row=rows.optJSONObject(i);
+   String imdb=object(row,"imdb").optString("value"),year=object(row,"year").optString("value"),title=object(row,"title").optString("value");
+   if(!imdb.matches("tt[0-9]+")||!year.matches("(18|19|20)[0-9]{2}")||title.isEmpty())continue;
+   String link="https://www.imdb.com/title/"+imdb+"/";
+   out.add(new MovieSuggestions.Option(title,year,link,"",link,"","",new MovieDetails("","","","",year),2,Collections.emptyList(),new SearchIntelligence.Data(label,"","",object(row,"links").optInt("value"))));
+  }
+  return out;
  }
  private static boolean stopProvider(IOException e){
   String message=e.getMessage();return Thread.currentThread().isInterrupted()||message!=null&&(message.contains("HTTP 429")||message.contains("HTTP 403"));
@@ -259,13 +306,15 @@ public class Importer {
  }
  private static JSONObject wikiEntities(List<String> ids)throws Exception{
   if(ids.isEmpty())return new JSONObject();
-  return object(wikiJson("https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&languages=en&props=labels%7Caliases%7Cclaims%7Csitelinks&sitefilter=enwiki&ids="+encode(String.join("|",ids))),"entities");
+  return object(wikiJson("https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&languages=en%7Cmul&languagefallback=1&props=labels%7Caliases%7Cclaims%7Csitelinks%7Cdescriptions&sitefilter=enwiki&ids="+encode(String.join("|",ids))),"entities");
  }
  static List<MovieSuggestions.Option> wikiEntityOptions(List<String> ids,JSONObject entities){
   List<MovieSuggestions.Option> options=new ArrayList<>();
   for(String id:ids){
    JSONObject item=object(entities,id),claims=object(item,"claims");
    String title=object(object(item,"labels"),"en").optString("value");
+   if(title.isEmpty())title=object(object(item,"labels"),"mul").optString("value");
+   if(title.isEmpty())title=PosterSearch.cleanTitle(object(object(item,"sitelinks"),"enwiki").optString("title"));
    String imdb=wikiClaim(claims,"P345"),date=wikiClaim(claims,"P577"),rt=wikiClaim(claims,"P1258");
    String year=PosterSearch.releaseYear("",date);
    if(title.isEmpty()||year.isEmpty()||!imdb.matches("tt[0-9]+"))continue;
@@ -284,7 +333,7 @@ public class Importer {
      if(!duration.isEmpty())break;
     }
    }
-   options.add(new MovieSuggestions.Option(title,year,im,"",link,"","",new MovieDetails("","","",duration,year),2,aliases));
+   options.add(new MovieSuggestions.Option(title,year,im,"",link,"","",new MovieDetails("","","",duration,year),2,aliases,new SearchIntelligence.Data("",object(object(item,"descriptions"),"en").optString("value"),"",0)));
   }
   return options;
  }
@@ -313,7 +362,7 @@ public class Importer {
    String first=intro.split("\\bfilm\\b",2)[0];
    for(String g:GENRES)if(Pattern.compile("(?i)\\b"+Pattern.quote(g)+"\\b").matcher(first).find())genres.add(g);
    genre=String.join(", ",genres);
-   options.add(new MovieSuggestions.Option(canonical,year,"","",link,poster,new MovieDetails("",genre,"","",year),1));
+   options.add(new MovieSuggestions.Option(canonical,year,"","",link,poster,"",new MovieDetails("",genre,"","",year),1,Collections.emptyList(),new SearchIntelligence.Data("",intro,"",0)));
   }
   return options;
  }
@@ -347,7 +396,7 @@ public class Importer {
    List<MovieSuggestions.Option> eligible=new ArrayList<>();
    for(MovieSuggestions.Option option:options)if(!option.imdb.isEmpty()||!option.tmdb.isEmpty()||!option.link.isEmpty()){
     // Saved poster paths belong to the user's movie collection, not the catalog.
-    if(!option.localPoster.isEmpty())option=new MovieSuggestions.Option(option.title,option.year,option.imdb,option.tmdb,option.link,option.poster,"",option.details,option.priority,option.aliases);
+    if(!option.localPoster.isEmpty())option=new MovieSuggestions.Option(option.title,option.year,option.imdb,option.tmdb,option.link,option.poster,"",option.details,option.priority,option.aliases,option.search);
     eligible.add(option);
    }
    if(eligible.isEmpty()||Thread.currentThread().isInterrupted())return;
