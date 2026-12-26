@@ -87,7 +87,7 @@ final class SearchIntelligence {
   if(!intent.person.isEmpty()){
    if(personMatches(intent.person,o.search.people)){
     if(intent.title.isEmpty())return 240;
-    if(titleScore>0)return Math.max(410,titleScore+80);
+    if(titleScore>0||franchiseMatch(intent.normalizedTitle,o.search.franchise))return Math.max(410,titleScore+80);
    }
    // Never treat a generic title fragment as proof of a person's involvement.
    return 0;
@@ -95,14 +95,16 @@ final class SearchIntelligence {
   if(!intent.plot.isEmpty())return plotScore(intent.plot,o);
   String q=intent.normalizedTitle;
   if(q.length()>=3&&!o.search.people.isEmpty()&&personMatches(q,o.search.people))return 180;
-  if(q.length()>=3&&!o.search.franchise.isEmpty()){
-   String franchise=norm(o.search.franchise);
-   if(franchise.equals(q)||franchise.startsWith(q+" "))return 160;
-  }
+  if(franchiseMatch(q,o.search.franchise))return 160;
   if(q.length()>=3&&!q.contains(" ")&&q.equals(o.titleInitials))return 320;
   if(titleScore<215&&q.length()>=4&&phoneticKeysMatch(intent.titlePhonetics,o.titlePhonetics))return 215;
   if(titleScore<150&&words(q).size()>=3&&!q.matches(".*\\d.*"))return plotScore(q,o);
   return 0;
+ }
+ private static boolean franchiseMatch(String query,String franchises){
+  if(query.length()<3||franchises.isEmpty())return false;
+  for(String name:franchises.split("\\|")){String key=norm(name);if(key.equals(query)||key.startsWith(query+" "))return true;}
+  return false;
  }
  private static int plotScore(String text,MovieSuggestions.Option o){
   Set<String> q=words(text);

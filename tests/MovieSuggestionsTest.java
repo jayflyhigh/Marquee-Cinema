@@ -69,6 +69,9 @@ public final class MovieSuggestionsTest {
   check(MovieSuggestions.score("movies with Christopher Lloyd",bttf)>0,"actor intent");
   check(MovieSuggestions.score("films directed by Robert Zemeckis",bttf)>0,"director intent");
   check(MovieSuggestions.score("Back to the Future with Christopher Lloyd",bttf)>350,"mixed title and actor");
+  MovieSuggestions.Option darkKnight=new MovieSuggestions.Option("The Dark Knight","2008","https://www.imdb.com/title/tt0468569/","","","","",new MovieDetails("","","","","2008"),2,Collections.emptyList(),new SearchIntelligence.Data("Heath Ledger|Christopher Nolan","","The Dark Knight trilogy|Batman in film",100));
+  check(MovieSuggestions.score("Batman movie with Heath Ledger",darkKnight)>350,"actor plus franchise name");
+  check(MovieSuggestions.score("Batman movie with Michael J. Fox",darkKnight)==0,"reject unverified actor even if franchise matches");
   check(MovieSuggestions.score("movie about teenager time travel car",bttf)>0,"plot intent");
   check(MovieSuggestions.score("movie about teenager time travel car",other)==0,"plot evidence rejection");
   check(MovieSuggestions.score("Back to the Future 1999",bttf)==0,"wrong year still excluded");
