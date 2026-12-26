@@ -32,6 +32,6 @@ final class ArtworkFiles {
   }catch(Exception ignored){/* malformed records: do not delete anything */}
  }
  private static void collect(Set<String> used,JSONObject movie)throws IOException{
-  for(String key:new String[]{"poster","cover"}){String path=movie.optString(key);if(!path.isEmpty())used.add(new File(path).getCanonicalPath());}
+  String path=movie.optString("poster");if(!path.isEmpty())used.add(new File(path).getCanonicalPath());
  }
 }

@@ -59,7 +59,7 @@ public class Importer {
  private static void walk(Object x,List<JSONObject> out){if(x instanceof JSONArray){JSONArray a=(JSONArray)x;for(int i=0;i<a.length();i++)walk(a.opt(i),out);}else if(x instanceof JSONObject){JSONObject j=(JSONObject)x;String type=str(j,"@type");if(type.toLowerCase(Locale.ROOT).matches(".*(movie|tvseries|tvepisode|tvseason).*"))out.add(j);walk(j.opt("@graph"),out);walk(j.opt("mainEntity"),out);}}
  private static String imageValue(JSONObject j){Object i=j.opt("image");if(i instanceof JSONObject)return choose(str((JSONObject)i,"url"),str((JSONObject)i,"contentUrl"));if(i instanceof JSONArray){Object a=((JSONArray)i).opt(0);return a instanceof JSONObject?choose(str((JSONObject)a,"url"),str((JSONObject)a,"contentUrl")):a instanceof String?(String)a:"";}return i instanceof String?(String)i:"";}
  private static String imageSrc(Element img){for(String attr:new String[]{"data-iurl","data-ou","data-original","data-lazy-src","data-src","src"}){String raw=img.attr(attr);if(raw.isEmpty())continue;String u=ArtworkSearch.resolve(img.baseUri(),raw);if(ArtworkSearch.isImageUrl(u))return u;}return "";}
- private static class URLs{String poster="",imdb="";LinkedHashSet<String> posters=new LinkedHashSet<>();List<PosterSearch.Candidate> verifiedPosters=new ArrayList<>();List<CoverSearch.Candidate> verifiedStills=new ArrayList<>();}
+ private static class URLs{String poster="",imdb="";LinkedHashSet<String> posters=new LinkedHashSet<>();List<PosterSearch.Candidate> verifiedPosters=new ArrayList<>();}
  private static void posterCandidate(URLs imgs,String url){if(url!=null&&!url.isEmpty()){imgs.poster=choose(imgs.poster,url);imgs.posters.add(url);}}
  public static MovieDetails detailsOf(Movie m){return new MovieDetails(m.description,m.genre,m.rating,m.duration,m.release);}
  public static boolean fillDetails(Movie m,MovieDetails result){
@@ -94,7 +94,7 @@ public class Importer {
    fillDetails(m,new MovieDetails(str(j,"description"),str(j,"genre"),str(j,"contentRating"),str(j,"duration"),actualDate));
 
    posterCandidate(imgs,imageValue(j));String og=meta(d,"og:image");if(!og.isEmpty())posterCandidate(imgs,og);
-   imgs.verifiedStills.addAll(CoverSearch.pageCandidates(d,m.title,m.release));return true;
+   return true;
   }
   return false;
  }
@@ -120,7 +120,7 @@ public class Importer {
   for(Element tr:inf.select("tr")){String k=text(tr.selectFirst("th")).toLowerCase(Locale.ROOT);String v=text(tr.selectFirst("td")).replaceAll("\\[\\d+\\]","");if(k.contains("running time"))m.duration=choose(m.duration,v);if(k.contains("release date")){String actual=MovieDetails.betterRelease(m.release,v);if(!actual.isEmpty())m.release=actual;}if(k.equals("genre"))m.genre=choose(m.genre,v);}
   if(m.genre.isEmpty()){Matcher phrase=Pattern.compile("(?i)([^.;]{0,110})\\bfilm\\b").matcher(intro);if(phrase.find()){String p=phrase.group(1).toLowerCase(Locale.ROOT);LinkedHashSet<String> gs=new LinkedHashSet<>();for(String g:GENRES)if(Pattern.compile("(?i)\\b"+Pattern.quote(g)+"\\b").matcher(p).find())gs.add(g);if(p.contains("sci-fi")||p.contains("science-fiction"))gs.add("Science Fiction");m.genre=String.join(", ",gs);}}
   Element img=inf.selectFirst(".infobox-image img, td.infobox-image img, td img");if(img!=null){posterCandidate(imgs,imageSrc(img));posterCandidate(imgs,ArtworkSearch.resolve(d.location(),img.attr("src")));}posterCandidate(imgs,meta(d,"og:image"));imgs.imdb=choose(imgs.imdb,linkTo(d,"imdb.com","/title/tt[0-9]+/?"));
-  imgs.verifiedStills.addAll(CoverSearch.pageCandidates(d,m.title,m.release));
+  
  }
  private ShareImport.Film findFilm(String hint,String release)throws Exception{
   String query=ShareImport.catalogQuery(hint).trim();
@@ -242,7 +242,7 @@ public class Importer {
   // Every imported URL, including Google, IMDb and other movie sites,
   // enters exactly the same independent official-poster and movie-still
   // search pipeline after the draft opens. Never preselect a site's
-  // social thumbnail as the final poster or cover.
+  // social thumbnail as the final poster.
   m.title=m.title.trim();
   m.duration=MovieFormat.duration(m.duration);m.release=MovieFormat.release(m.release);
   return m;
@@ -372,20 +372,7 @@ public class Importer {
   return downloadPosters(candidates,name,PosterSearch.FALLBACK,deadline,2,true);
  }
  private String savePosterFallback(String url,String referer,String name){
-  try{byte[] data=downloadImage(url,referer);BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,b);if(!PosterSearch.fallbackDimensions(b.outWidth,b.outHeight,true))return "";return saveBitmap(data,name,false);}catch(Exception e){return "";}
- }
- public static final class CoverResult {
-  public final String path,source;public final boolean verified;
-  public CoverResult(String path,String source){this(path,source,true);}
-  public CoverResult(String path,String source,boolean verified){this.path=path;this.source=source;this.verified=verified;}
- }
- private static final CoverResult NO_COVER=new CoverResult("","");
- private CoverResult tryStills(List<CoverSearch.Candidate> candidates,String file,long deadline,int max){
-  int tries=0;for(CoverSearch.Candidate c:CoverSearch.rank(candidates)){
-   if(Thread.currentThread().isInterrupted()||System.currentTimeMillis()>deadline||tries++>=max)break;
-   String f=saveAutoImage(c.url,c.referer,file,ArtworkSearch.Kind.COVER);
-   if(!f.isEmpty())return new CoverResult(f,c.source);
-  }return NO_COVER;
+  try{byte[] data=downloadImage(url,referer);BitmapFactory.Options b=new BitmapFactory.Options();b.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,b);if(!PosterSearch.fallbackDimensions(b.outWidth,b.outHeight,false))return "";return saveBitmap(data,name,false);}catch(Exception e){return "";}
  }
  /** Every share source gets this same title/year-based enrichment. The
   * initial shared page can seed fields, but cannot exclude missing ratings,
@@ -454,89 +441,7 @@ public class Importer {
   String desktop="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
   return safeDocument(url,desktop,4500000);
  }
- /** Save a movie-specific Google search result, even if the page does
-  * not explicitly label it a movie still. Prefer full-size landscape images;
-  * a downloaded search-result thumbnail is also usable as a last resort. */
- public CoverResult tryGoogleCover(List<CoverSearch.Candidate> candidates,String id,long deadline,int max){
-  String name=id+"_cover_google_"+UUID.randomUUID();int tries=0;
-  for(CoverSearch.Candidate c:CoverSearch.rank(candidates)){
-   if(Thread.currentThread().isInterrupted()||System.currentTimeMillis()>deadline||tries++>=max)break;
-   try{
-    byte[] bytes=downloadImage(c.url,c.referer);
-    BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
-    if(!GoogleCoverSearch.fallbackDimensions(bounds.outWidth,bounds.outHeight))continue;
-    String file=saveBitmap(bytes,name,false);if(!file.isEmpty())return new CoverResult(file,c.referer,false);
-   }catch(Exception ignored){}
-  }
-  return NO_COVER;
- }
- public CoverResult findCover(String title,String release,String id,String sharedLink,String imdbUrl){
-  if(Thread.currentThread().isInterrupted()||title==null||title.trim().isEmpty())return NO_COVER;
-  String file=id+"_cover_verified_"+UUID.randomUUID();
-  // Keep the high-confidence stage bounded, so an inaccessible catalog
-  // cannot consume the time reserved for the user's Google fallback.
-  long verifiedDeadline=System.currentTimeMillis()+39000L;
-  // Start with Rotten Tomatoes' own title/year-matched movie photo page.
-  // Many releases have no captions, but the gallery has the original
-  // uncropped image dimensions, making an actual landscape photo usable.
-  try{
-   long sourceDeadline=shortDeadline(verifiedDeadline,18000L);
-   Document search=publicImageResults(FilmGallery.rtSearchUrl(title));
-   for(String source:FilmGallery.rtLinks(search,title,release)){
-    if(System.currentTimeMillis()>sourceDeadline)break;
-    Document gallery=publicImageResults(source);
-    if(!gallery.location().replaceFirst("[?#].*$","").equals(source))continue;
-    CoverResult found=tryStills(FilmGallery.rtGalleryLandscapes(gallery,title),file,sourceDeadline,5);
-    if(!found.path.isEmpty())return found;
-   }
-  }catch(Exception ignored){}
-  if(System.currentTimeMillis()<verifiedDeadline-6500L)try{
-   long sourceDeadline=shortDeadline(verifiedDeadline,15000L);
-   Document search=publicImageResults(FilmGallery.searchUrl(title));
-   for(String source:FilmGallery.filmAffinityLinks(search,title,release)){
-    if(System.currentTimeMillis()>sourceDeadline)break;
-    CoverResult found=tryStills(FilmGallery.filmAffinityStills(publicImageResults(source),title,release),file,sourceDeadline,4);
-    if(!found.path.isEmpty())return found;
-   }
-  }catch(Exception ignored){}
-  if(System.currentTimeMillis()<verifiedDeadline-6600L)try{
-   String imdb=CoverSearch.imdbGallery(imdbUrl);
-   if(imdb.isEmpty()&&sharedLink!=null&&sharedLink.contains("imdb.com/title/"))imdb=CoverSearch.imdbGallery(sharedLink);
-   if(!imdb.isEmpty()){
-    CoverResult found=tryStills(CoverSearch.pageCandidates(publicImageResults(imdb),title,release),file,verifiedDeadline,3);
-    if(!found.path.isEmpty())return found;
-   }
-  }catch(Exception ignored){}
-  if(sharedLink!=null&&!MovieTitle.searchLink(sharedLink)&&goodUrl(sharedLink)&&System.currentTimeMillis()<verifiedDeadline-5000L)try{
-   CoverResult found=tryStills(CoverSearch.pageCandidates(publicImageResults(sharedLink),title,release),file,verifiedDeadline,3);
-   if(!found.path.isEmpty())return found;
-  }catch(Exception ignored){}
-  // The fallback is deliberately broad: the title, optional year and
-  // "movie"; no still-frame keyword requirement. Google image results
-  // don't need complete movie metadata to qualify as a fallback.
-  long googleDeadline=System.currentTimeMillis()+18000L;
-  for(boolean plain:new boolean[]{true,false}){
-   if(Thread.currentThread().isInterrupted()||System.currentTimeMillis()>googleDeadline-3000L)break;
-   try{
-    Document google=publicImageResults(GoogleCoverSearch.searchUrl(title,release,plain));
-    CoverResult verified=tryStills(CoverSearch.searchCandidates(google,title,release),file,shortDeadline(googleDeadline,3500L),2);
-    if(!verified.path.isEmpty())return verified;
-    CoverResult fallback=tryGoogleCover(GoogleCoverSearch.candidates(google,title,release),id,googleDeadline,6);
-    if(!fallback.path.isEmpty())return fallback;
-   }catch(Exception ignored){}
-  }
-  // MainActivity can now render the same ordinary Google Images page in
-  // WebView when raw HTML is empty or requires JavaScript. It never tries
-  // to solve a challenge or a login/consent screen automatically.
-  return NO_COVER;
- }
- public CoverResult lastResortCover(String title,String release,String id){
-  try{Document results=publicImageResults(GoogleCoverSearch.alternateUrl(title));return tryGoogleCover(GoogleCoverSearch.alternateCandidates(results,title,release),id,System.currentTimeMillis()+14000L,8);}catch(Exception e){return NO_COVER;}
- }
  private long shortDeadline(long deadline,long duration){return Math.min(deadline,System.currentTimeMillis()+duration);}
- public String findArtwork(String title,String release,String id,ArtworkSearch.Kind kind){
-  return kind==ArtworkSearch.Kind.POSTER?findPoster(title,release,id,"").path:findCover(title,release,id,"","").path;
- }
  private byte[] downloadImage(String raw,String referer)throws IOException{
   String url=ArtworkSearch.resolve(referer==null||referer.isEmpty()?"https://www.google.com/":referer,raw);
   if(!ArtworkSearch.isImageUrl(url))throw new IOException("Not an image URL");
@@ -545,15 +450,15 @@ public class Importer {
  }
  public String saveAutoImage(String url,String referer,String name,ArtworkSearch.Kind kind){
   try{byte[] data=downloadImage(url,referer);BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,bounds);
-   if(kind==ArtworkSearch.Kind.POSTER?!PosterSearch.fallbackDimensions(bounds.outWidth,bounds.outHeight,false):!ArtworkSearch.dimensions(kind,bounds.outWidth,bounds.outHeight))return "";
-   return saveBitmap(data,name,kind==ArtworkSearch.Kind.COVER);
+   if(kind!=ArtworkSearch.Kind.POSTER||!PosterSearch.fallbackDimensions(bounds.outWidth,bounds.outHeight,false))return "";
+   return saveBitmap(data,name,false);
   }catch(Exception e){return "";}
  }
  public String saveImage(String url,String name,boolean landscape){return saveSelectedImage(url,"",name,landscape);}
  public String saveSelectedImage(String url,String referer,String name,boolean landscape){try{return saveBitmap(downloadImage(url,referer),name,landscape);}catch(Exception e){return "";}}
  public static byte[] readLimited(InputStream in,int max)throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>max)throw new IOException("Image too large");out.write(buf,0,n);}return out.toByteArray();}
  public String saveBitmap(byte[] data,String name,boolean landscape){
-  try{BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,o);if(o.outWidth<80||o.outHeight<80||o.outWidth>16000||o.outHeight>16000||(long)o.outWidth*o.outHeight>100000000L)return "";if(landscape&&(o.outWidth<160||o.outHeight<90||(double)o.outWidth/o.outHeight<1.35))return "";
+  try{BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,o);if(o.outWidth<80||o.outHeight<80||o.outWidth>16000||o.outHeight>16000||(long)o.outWidth*o.outHeight>100000000L)return "";if(landscape||o.outWidth>=o.outHeight)return "";
    o.inJustDecodeBounds=false;o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>1800)o.inSampleSize*=2;Bitmap b=BitmapFactory.decodeByteArray(data,0,data.length,o);if(b==null)return "";ByteArrayOutputStream out=new ByteArrayOutputStream();try{if(!b.compress(Bitmap.CompressFormat.JPEG,92,out))return "";return ArtworkFiles.store(context,out.toByteArray()).getAbsolutePath();}finally{b.recycle();}
   }catch(Exception ignored){return "";}
  }

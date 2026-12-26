@@ -7,7 +7,7 @@ import android.text.*;
  * It deliberately uses Marquee's existing paper, ink, wine and perforation
  * instead of shrinking an entire tall receipt down to an unreadable image. */
 final class TicketNotificationImage {
- private static final int FRAME=0xff101216,PAPER=0xfff6ecda,INK=0xff221e23,WINE=0xffa82843,MUTED=0xff66534f,RULE=0xffb7a58f;
+ private static final int FRAME=0xff121014,PAPER=0xfff3e3c9,INK=0xff30201b,WINE=0xff8a4937,MUTED=0xff76594b,RULE=0xffc0a995;
  private static final int W=640,H=360;
  private TicketNotificationImage(){}
  static Bitmap render(Movie movie,String time){
@@ -41,8 +41,8 @@ final class TicketNotificationImage {
    multiline(c,LocationChoices.label(movie.location),x,263,width,22,INK,true,1);
    p.setColor(RULE);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);p.setPathEffect(new DashPathEffect(new float[]{7,6},0));c.drawLine(22,306,618,306,p);
    p.setPathEffect(null);p.setStyle(Paint.Style.FILL);p.setColor(FRAME);c.drawCircle(6,306,10,p);c.drawCircle(634,306,10,p);
-   text(c,movie.count()+" "+(movie.count()==1?"TICKET":"TICKETS"),25,337,22,MUTED,true,Paint.Align.LEFT);
-   text(c,"FREE",614,338,26,WINE,true,Paint.Align.RIGHT);
+   text(c,movie.count()+" "+(movie.count()==1?"GUEST":"GUESTS"),25,337,22,MUTED,true,Paint.Align.LEFT);
+   text(c,"SHOWTIME",614,338,20,WINE,true,Paint.Align.RIGHT);
    return image;
   }catch(RuntimeException|OutOfMemoryError e){if(image!=null)image.recycle();return null;}
   finally{if(poster!=null)poster.recycle();}

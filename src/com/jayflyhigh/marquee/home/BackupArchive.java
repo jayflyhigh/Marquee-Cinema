@@ -14,8 +14,9 @@ final class BackupArchive {
  static void exportTo(Context c,OutputStream stream,String films,String genres,String locations)throws Exception{
   JSONObject manifest=new JSONObject();manifest.put("format",1);manifest.put("genres",new JSONArray(genres));manifest.put("locations",new JSONArray(locations));
   JSONArray movies=new JSONArray(films);Map<String,String> art=new LinkedHashMap<>();long total=0;
-  for(int i=0;i<movies.length();i++)for(String key:new String[]{"poster","cover"}){
-   JSONObject movie=movies.getJSONObject(i);String path=movie.optString(key);File f=new File(path);
+  for(int i=0;i<movies.length();i++){
+   String key="poster";
+   JSONObject movie=movies.getJSONObject(i);movie.remove("cover");movie.remove("coverOrigin");movie.remove("coverPolicy");String path=movie.optString(key);File f=new File(path);
    if(path.isEmpty()||!f.isFile()||!ArtworkFiles.owned(c,f)){movie.put(key,"");continue;}
    if(f.length()>MAX_ART)throw new IOException("Artwork exceeds backup size limit");
    if(!art.containsKey(path)){total+=f.length();if(total>MAX_TOTAL)throw new IOException("Backup is too large");art.put(path,"art/"+art.size()+".jpg");}movie.put(key,art.get(path));
@@ -57,7 +58,7 @@ final class BackupArchive {
     LocalDate.parse(movie.date);JSONArray tickets=record.getJSONArray("tickets");if(tickets.length()!=3)throw new IOException("Invalid tickets");
     for(int j=0;j<3;j++)if(tickets.getInt(j)<0||tickets.getInt(j)>99)throw new IOException("Invalid ticket count");
     if(movie.count()==0)throw new IOException("Empty screening");
-    for(String path:new String[]{movie.poster,movie.cover})if(!path.isEmpty()&&!art.containsKey(path))throw new IOException("Missing artwork");
+    if(!movie.poster.isEmpty()&&!art.containsKey(movie.poster))throw new IOException("Missing artwork");
     if(!movie.link.isEmpty()&&!NetworkSafety.syntax(movie.link))movie.link="";
     if(!movie.imdbUrl.isEmpty()&&!NetworkSafety.syntax(movie.imdbUrl))movie.imdbUrl="";
     result.movies.add(movie);
@@ -65,7 +66,7 @@ final class BackupArchive {
    readLabels(manifest.getJSONArray("genres"),result.genres);readLabels(manifest.getJSONArray("locations"),result.locations);
    // Commit images only after all records are validated, using immutable content hashes.
    Map<String,String> paths=new HashMap<>();
-   for(Movie movie:result.movies){movie.poster=restoreArt(c,movie.poster,art,paths);movie.cover=restoreArt(c,movie.cover,art,paths);}
+   for(Movie movie:result.movies){movie.poster=restoreArt(c,movie.poster,art,paths);}
    return result;
   }finally{File[] files=stage.listFiles();if(files!=null)for(File file:files)file.delete();stage.delete();}
  }

@@ -1,3 +1,10 @@
+## Marquee Cinema — Copper Cinema design
+
+- **Showtimes** highlights the next upcoming screening and lists later showtimes chronologically. **Movies** keeps all saved screenings accessible; **Receipts** lists saved receipts newest-first.
+- The movie title or a shared movie link can be imported with **Add movie**. The original Android share flow still works.
+- Every screen uses a vertical poster only; the separate cover-photo download, picker and backup fields have been retired. Existing movies, poster files, schedules, guest counts and reminders are retained. Older backup archives can still be restored.
+- Tap a poster to enlarge it, tap a receipt button to open the saved receipt, or hold a screening for movie options.
+
 # Marquee Cinema
 
 Marquee Cinema is a native Android home-cinema planner. Share a movie from a browser, import movie information and artwork, select a location and showtime, save free tickets, and receive a showtime reminder.

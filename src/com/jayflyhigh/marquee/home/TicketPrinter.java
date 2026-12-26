@@ -49,8 +49,8 @@ final class TicketPrinter extends FrameLayout {
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND|WindowManager.LayoutParams.FLAG_FULLSCREEN);
         window.setWindowAnimations(0);
         SafeArea.configure(window);
-        window.setStatusBarColor(0xff101216);
-        window.setNavigationBarColor(0xff101216);
+        window.setStatusBarColor(0xff121014);
+        window.setNavigationBarColor(0xff121014);
         safe=new FrameLayout(activity);
         addView(safe,new LayoutParams(-1,-1));
         SafeArea.attach(this,safe);
@@ -229,7 +229,7 @@ final class TicketPrinter extends FrameLayout {
                     invalidatePaper();
                 }
             };
-            loader.load(image,movie.poster.isEmpty()?movie.cover:movie.poster,360,540);
+            loader.load(image,movie.poster,360,540);
             setContentDescription(movie.title+", "+ReceiptFormat.date(movie.date)+", "+
                     ReceiptFormat.time(movie.minute)+", "+movie.location+", "+ReceiptFormat.ticketCount(movie.tickets));
             setOnClickListener(v->{if(accessibility!=null&&accessibility.isTouchExplorationEnabled())separate();});

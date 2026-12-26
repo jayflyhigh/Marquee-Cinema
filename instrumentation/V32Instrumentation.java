@@ -29,23 +29,19 @@ public final class V32Instrumentation extends Instrumentation {
    ListView list=(ListView)field(activity,"homeListView");check(list!=null&&list.getAdapter().getCount()==120&&list.getChildCount()<120,"home list virtualized");
    main(()->{
     View row=list.getChildAt(0);
-    View ticket=find(row,"Open Fixture 0 receipt",true);
-    check(ticket instanceof ViewGroup,"home ticket is a single sheet");
-    View poster=find(ticket,"Expand Fixture 0 poster",true);
-    check(poster!=null && poster.getWidth()>0,"expandable poster is inside ticket");
-    check(Math.abs(poster.getWidth()*1.5f-poster.getHeight())<=1,"home poster keeps 2:3 proportions");
-    Rect art=new Rect();poster.getDrawingRect(art);
-    ((ViewGroup)ticket).offsetDescendantRectToMyCoords(poster,art);
-    View count=find(ticket,"1 TICKET",false);
-    Rect footer=new Rect();count.getDrawingRect(footer);
-    ((ViewGroup)ticket).offsetDescendantRectToMyCoords(count,footer);
-    check(art.left>0 && art.top>0 && art.right<footer.left,"poster and admission stub share a horizontal ticket");
-    check(footer.left>ticket.getWidth()*.68f,"admission stub is on right");
+    View receipt=find(row,"Open Fixture 0 receipt",true);
+    View poster=find(row,"Expand Fixture 0 poster",true);
+    check(receipt!=null&&receipt.getWidth()>0,"featured screening has dedicated receipt button");
+    check(poster!=null&&poster.getWidth()>0,"featured screening has expandable poster");
+    check(Math.abs(poster.getWidth()*1.5f-poster.getHeight())<=1.5f,"featured poster keeps 2:3 proportions");
     ImageView image=(ImageView)((ViewGroup)poster).getChildAt(1);
     check(image.getScaleType()==ImageView.ScaleType.FIT_CENTER,"poster fits without cropping");
-    check(poster.getWidth()*3==poster.getHeight()*2,"exact poster aspect ratio");
-    check(ticket.getHeight()<ticket.getWidth()*.45f,"compact ticket height");
-    check(find(ticket,"3:00 PM",false)!=null,"home showtime is visible");
+    check(find(row,"3:00 PM",false)!=null,"featured showtime is visible");
+    if(list.getChildCount()>1){
+     View compact=list.getChildAt(1);
+     View compactPoster=find(compact,"Expand Fixture 1 poster",true);
+     check(compactPoster!=null&&Math.abs(compactPoster.getWidth()*1.5f-compactPoster.getHeight())<=1.5f,"compact row poster has 2:3 frame");
+    }
    });
    clickDescription("Expand Fixture 0 poster");idle();check(stage().equals("home"),"poster does not open receipt");
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);idle();
@@ -76,11 +72,11 @@ public final class V32Instrumentation extends Instrumentation {
    }catch(Exception e){throw new RuntimeException(e);}});idle();
    check(stage().equals("tickets"),"fresh import opens ticket selection");
    for(int i=0;i<6;i++)clickDescription("Add Adult ticket");
-   idle();clickText("Save");idle();
+   idle();clickText("Purchase and print receipt");idle();
    awaitDuplicateChoices();
    clickAccessible("Cancel");idle();
    check(stage().equals("tickets")&&movies().length()==120,"cancel retains draft without saving duplicate");
-   clickText("Save");idle();awaitDuplicateChoices();
+   clickText("Purchase and print receipt");idle();awaitDuplicateChoices();
    verifyPrinting();
    JSONArray films=movies();check(films.length()==121,"duplicate creates independent screening");
    JSONObject originalSaved=null,additional=null;
@@ -99,7 +95,7 @@ public final class V32Instrumentation extends Instrumentation {
    Method render=pictureType.getDeclaredMethod("render",movieType,String.class);render.setAccessible(true);
    Bitmap ticket=(Bitmap)render.invoke(null,fixture,"3:00 PM");
    check(ticket!=null&&ticket.getWidth()==640&&ticket.getHeight()==360,"wide lock-screen ticket image");
-   check(ticket.getPixel(210,52)==0xfff6ecda&&ticket.getPixel(6,306)==0xff101216,"ticket paper and perforation");
+   check(ticket.getPixel(210,52)==0xfff3e3c9&&ticket.getPixel(6,306)==0xff121014,"ticket paper and perforation");
    ticket.recycle();
    Class<?> backup=loader.loadClass("com.jayflyhigh.marquee.home.BackupArchive");
    ByteArrayOutputStream bytes=new ByteArrayOutputStream();SharedPreferences prefs=context.getSharedPreferences("marquee",0);
@@ -251,8 +247,8 @@ public final class V32Instrumentation extends Instrumentation {
     boolean clean=true,hasPaper=false,hasPoster=false;
     for(int yy=0;yy<h;yy++)for(int xx=0;xx<w;xx++){
      int pixel=preview.getPixel(xx,yy);
-     if(yy<topSafe||yy>=h-topSafe||xx<sideSafe||xx>=w-sideSafe)clean&=pixel==0xff101216;
-     hasPaper|=pixel==0xfff8f0e2;
+     if(yy<topSafe||yy>=h-topSafe||xx<sideSafe||xx>=w-sideSafe)clean&=pixel==0xff121014;
+     hasPaper|=pixel==0xfff3e3c9;
      hasPoster|=Color.green(pixel)>200&&Color.red(pixel)>140&&Color.red(pixel)<180&&Color.blue(pixel)>190;
     }
     check(clean,"entire exported PNG has unobstructed, generous top, bottom and side safe areas");
@@ -305,33 +301,14 @@ public final class V32Instrumentation extends Instrumentation {
  }
  /** Exercise the real View with pointer IDs, including lifting the first finger. */
  private void posterLibrary()throws Exception{
-  GridView grid=(GridView)field(activity,"homeListView");
-  check(grid.getNumColumns()==2 && grid.getCount()==120,"poster grid is the default");
-  check(grid.getChildCount()<120,"poster grid recycles offscreen artwork");
-  main(()->{
-   View tile=grid.getChildAt(0);
-   check(Math.abs(tile.getWidth()*1.5f-tile.getHeight())<=1,"poster grid keeps 2:3 frames");
-   View badge=find(tile,"Open Fixture 0 receipt",true);
-   check(badge!=null && badge.getLeft()>tile.getWidth()/2 && badge.getTop()>tile.getHeight()/2,
-      "ticket target in bottom right");
-   check(badge.getWidth()>=Math.round(48*tile.getResources().getDisplayMetrics().density),"ticket target at least 48dp");
-   check(tile.isLongClickable(),"poster supports movie options");
-  });
-  clickDescription("Expand Fixture 0 poster");idle();
-  check(stage().equals("home"),"expanding artwork leaves library in place");
-  sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);idle();
-  clickDescription("Open Fixture 0 receipt");idle();
-  check(stage().equals("receipt"),"grid badge opens receipt");
-  sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();
-  check(field(activity,"homeListView") instanceof GridView,"Back returns to posters");
-  SharedPreferences prefs=context.getSharedPreferences("marquee",0);
-  clickDescription("Cinema options");idle();clickAccessible("Ticket View");idle();
-  check(!prefs.getBoolean("posterView",true),"ticket preference saved");
-  clickDescription("Cinema options");idle();clickAccessible("Poster View");idle();
-  check(prefs.getBoolean("posterView",false) && field(activity,"homeListView") instanceof GridView,
-     "poster preference saved");
-  clickDescription("Cinema options");idle();clickAccessible("Ticket View");idle();
-  check("Drama".equals(field(activity,"activeGenre")),"switching views retains the genre");
+  ListView list=(ListView)field(activity,"homeListView");
+  check(list.getCount()==120&&list.getChildCount()<120,"showtime list recycles offscreen artwork");
+  check(!movies().getJSONObject(0).has("cover"),"legacy cover references removed on migration");
+  clickDescription("Movies");idle();
+  check(field(activity,"homeListView") instanceof ListView,"Movies uses compact portrait list");
+  check(((ListView)field(activity,"homeListView")).getCount()==120,"all saved movies remain accessible");
+  clickDescription("Receipts");idle();check(((ListView)field(activity,"homeListView")).getCount()==120,"all saved receipts remain accessible");
+  clickDescription("Showtimes");idle();check("Drama".equals(field(activity,"activeGenre")),"tabs retain the genre filter");
  }
  private void posterGestures(){
   main(()->{

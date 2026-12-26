@@ -6,7 +6,7 @@ import java.util.Random;
 
 /** The origin is the centre of the slot. The stock is 300 units wide. */
 final class TicketArt {
-    static final int MINT = 0xff9fe4d6, STOCK = 0xfff8f0e2, INK = 0xff242329, WINE = 0xff99233e;
+    static final int MINT = 0xffefb47c, STOCK = 0xfff3e3c9, INK = 0xff30201b, WINE = 0xff8a4937;
     private static final Typeface BOLD = Typeface.create("sans-serif", Typeface.BOLD);
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF posterBox = new RectF(16, 49, 104, 181);
@@ -119,7 +119,7 @@ final class TicketArt {
         c.drawRoundRect(-163,-27,163,4,9,9,p);
         box(c,-160,-24,160,2,8,0xff050608);
         box(c,-151,-18,151,-16,1,0xff303438);
-        box(c,-148,-15,148,-14,1,led>0?0x609fe4d6:0xff16191c);
+        box(c,-148,-15,148,-14,1,led>0?0x60efb47c:0xff16191c);
     }
 
     void perforate(Canvas c,float y) {
