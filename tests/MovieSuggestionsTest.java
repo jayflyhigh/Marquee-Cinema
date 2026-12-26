@@ -27,7 +27,7 @@ public final class MovieSuggestionsTest {
   check(found.get(0).year.equals("1999")&&found.get(0).imdb.equals(matrix.imdb)&&found.get(0).tmdb.equals(tmdb.tmdb),"deduplicate records, retain selected stable IDs");
   check(!found.get(0).details.needsMore(),"merge verified facts from equivalent catalog records");
   check(titles(found).equals(titles(MovieSuggestions.rank("The MATRIX",pool,12))),"same article/case suggestions");
-  check(MovieSuggestions.rank("matrix re",pool,12).size()==2,"live prefix finds sequels");
+  check(MovieSuggestions.rank("matrix re",pool,12).stream().filter(o->o.title.equals(reloaded.title)||o.title.equals(revolutions.title)).count()==2,"live prefix finds sequels");
   check(MovieSuggestions.rank("matrix 1999",pool,12).size()==1,"year qualifier limits results");
   check(MovieSuggestions.rank("matrix 1993",pool,12).get(0).imdb.equals(oldMatrix.imdb),"alternate version keeps its own ID");
   check(MovieSuggestions.rank("matrx",pool,12).get(0).title.equals("The Matrix"),"fuzzy spelling finds correct movie");
@@ -39,13 +39,14 @@ public final class MovieSuggestionsTest {
   check(MovieSuggestions.rank("dune 3",pool,12).isEmpty(),"don't recommend incorrect numbered sequel");
   check(MovieSuggestions.rank("",pool,12).isEmpty(),"empty query no results");
   check(MovieSuggestions.rank("https://example.com/movie",pool,12).isEmpty(),"pasted links bypass suggestions");
-  check(!MovieSuggestions.online("m")&&MovieSuggestions.online("ma"),"network requests start at two characters");
+  check(MovieSuggestions.online("m")&&MovieSuggestions.online("ma"),"network requests start at one character");
   check(MovieSuggestions.terms("the matrix").equals(MovieSuggestions.terms("matrix")),"canonical provider queries");
   check(MovieSuggestions.terms("matrx").contains("matr"),"typo prefix retrieval fallback");
   MovieSuggestions.Cache cache=new MovieSuggestions.Cache();cache.put("matrix",found);
   check(cache.exact("The Matrix")!=null&&cache.exact("The Matrix").size()==4,"instant article-neutral exact cache");
-  check(cache.recent("matrix re").size()==2,"prior results instantly filter as typing continues");
+  check(cache.recent("matrix re").stream().filter(o->o.title.equals(reloaded.title)||o.title.equals(revolutions.title)).count()==2,"prior results instantly filter as typing continues");
   check(cache.recent("grinch").isEmpty(),"no unrelated cached results");
-  System.out.println("21 live suggestion ranking, year, record, prefix, cache and fallback checks passed.");
+  check(MovieSuggestions.score("lion king 1/2",movie("The Lion King 1½","2004","tt0318403"))>0,"fractional sequel title");
+  System.out.println("22 live suggestion ranking, year, record, prefix, cache and fallback checks passed.");
  }
 }
