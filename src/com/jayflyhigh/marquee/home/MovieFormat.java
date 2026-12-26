@@ -25,7 +25,7 @@ public final class MovieFormat {
  private static String fromMinutes(int minutes){if(minutes<=0)return "";int h=minutes/60,m=minutes%60;return h==0?m+" MIN":h+" HR "+m+" MIN";}
  public static String release(String raw){
   String s=raw==null?"":raw.trim();if(s.isEmpty())return "";
-  Matcher iso=Pattern.compile("\\b(\\d{4}-\\d{2}-\\d{2})\\b").matcher(s);if(iso.find())try{return LocalDate.parse(iso.group(1)).format(RELEASE);}catch(Exception ignored){}
+  Matcher iso=Pattern.compile("\\b(\\d{4}-\\d{2}-\\d{2})(?=\\b|T)").matcher(s);if(iso.find())try{return LocalDate.parse(iso.group(1)).format(RELEASE);}catch(Exception ignored){}
   String clean=s.replaceAll("\\[[^]]*\\]","").replaceFirst("(?i)^released?\\s+","").trim();
   Matcher date=Pattern.compile("(?i)\\b([A-Za-z]+\\.? \\d{1,2},? \\d{4}|\\d{1,2} [A-Za-z]+\\.? \\d{4})\\b").matcher(clean);
   if(date.find()){String candidate=date.group(1).replace(".","");for(String fmt:new String[]{"MMMM d, uuuu","MMM d, uuuu","MMMM d uuuu","MMM d uuuu","d MMMM uuuu","d MMM uuuu"})try{return LocalDate.parse(candidate,DateTimeFormatter.ofPattern(fmt,Locale.US)).format(RELEASE);}catch(Exception ignored){}}

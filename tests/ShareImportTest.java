@@ -80,6 +80,77 @@ public class ShareImportTest {
   films.add(new ShareImport.Film("The Batman","2022","tt1877830"));
   check(ShareImport.matchFilm(films,"batman","2022")==films.get(5),"missing article");
   check(!ShareImport.compatibleRelease("Dune 1984","Dune","2021"),"reject conflicting Google panel");
-  System.out.println("Browser, Google, shared subject, redirect and year checks passed.");
+  String typed=ShareImport.typedSearch("back to futre");
+  check(ShareImport.searchQuery(typed).equals("back to futre movie"),"typed search preserves the user's words");
+  check(ShareImport.needsCatalog(typed,typed),"typed title requires catalog verification");
+  check(ShareImport.matchFilm(films,ShareImport.fallback(typed,typed),"").title.equals("Back to the Future"),"correct misspelled title");
+  check(ShareImport.matchFilm(films,"back to fut","").title.equals("Back to the Future"),"complete partial words");
+  check(ShareImport.matchFilm(films,"back future","").title.equals("Back to the Future"),"complete title without minor words");
+  check(ShareImport.matchFilm(films,"back to fut","1986")==null,"never choose wrong year for fuzzy search");
+  String dated=ShareImport.typedSearch("dune 1984");
+  check(ShareImport.matchFilm(films,ShareImport.fallback(dated,dated),ShareImport.year(dated,dated))==films.get(0),"typed release hint");
+  films.add(new ShareImport.Film("Wonder Woman 1984","2020","tt7126948"));
+  String numericTitle=ShareImport.typedSearch("wonder woman 1984");
+  check(ShareImport.year(numericTitle,numericTitle).isEmpty(),"do not turn numeric titles into release-year searches");
+  check(ShareImport.matchFilm(films,ShareImport.fallback(numericTitle,numericTitle),"").title.equals("Wonder Woman 1984"),"preserve numeric title");
+  check(ShareImport.searchQuery(ShareImport.typedSearch("the lego movie")).equals("the lego movie"),"do not double movie suffix");
+  films.add(new ShareImport.Film("Interstellar","2014","tt0816692"));
+  check(ShareImport.matchFilm(films,"interstelar","").title.equals("Interstellar"),"single-word misspelling");
+  check(ShareImport.matchFilm(films,"interstel","").title.equals("Interstellar"),"single-word prefix");
+  films.add(new ShareImport.Film("Jurassic Park","1993","tt0107290"));
+  films.add(new ShareImport.Film("Jurassic World","2015","tt0369610"));
+  check(ShareImport.matchFilm(films,"jurassic","")==null,"ambiguous franchise fragment");
+  check(ShareImport.matchFilm(films,"jurassic par","").title.equals("Jurassic Park"),"distinct franchise title");
+  films.add(new ShareImport.Film("Rocky II","1979","tt0079817"));
+  check(ShareImport.matchFilm(films,"Rocky III","")==null,"never substitute another sequel for typo");
+  check(ShareImport.matchFilm(films,"random nonsense","")==null,"no unrelated auto import");
+  films.add(new ShareImport.Film("The Grinch","2018","tt2709692"));
+  films.add(new ShareImport.Film("How the Grinch Stole Christmas","2000","tt0170016"));
+  films.add(new ShareImport.Film("A Quiet Place","2018","tt6644200"));
+  films.add(new ShareImport.Film("An American Werewolf in London","1981","tt0082010"));
+  films.add(new ShareImport.Film("The Lord of the Rings: The Fellowship of the Ring","2001","tt0120737"));
+  films.add(new ShareImport.Film("Jaws","1975","tt0073195"));
+  films.add(new ShareImport.Film("Dune: Part Two","2024","tt15239678"));
+  check(ShareImport.matchFilm(films,"grinch","").title.equals("The Grinch"),"omitted The restores canonical title");
+  check(ShareImport.matchFilm(films,"grnich 2018","").title.equals("The Grinch"),"transposed letters plus year");
+  check(ShareImport.matchFilm(films,"grnch","2018").title.equals("The Grinch"),"missing letter plus explicit year");
+  check(ShareImport.matchFilm(films,"quiet place","").title.equals("A Quiet Place"),"omitted A");
+  check(ShareImport.matchFilm(films,"american werewolf london","").title.equals("An American Werewolf in London"),"omitted articles and connecting words");
+  check(ShareImport.matchFilm(films,"lord rings fellowship","").title.equals("The Lord of the Rings: The Fellowship of the Ring"),"omitted connecting words and partial subtitle");
+  check(ShareImport.matchFilm(films,"jurrasic parc","").title.equals("Jurassic Park"),"multiple imperfect words");
+  check(ShareImport.matchFilm(films,"future back","").title.equals("Back to the Future"),"out of order words");
+  check(ShareImport.matchFilm(films,"bttf","").title.equals("Back to the Future"),"exact distinct movie initialism");
+  check(ShareImport.matchFilm(films,"jws","").title.equals("Jaws"),"short missing character");
+  check(ShareImport.matchFilm(films,"dune 2","").title.equals("Dune: Part Two"),"numeric sequel resolved");
+  check(ShareImport.matchFilm(films,"rocky 2","").title.equals("Rocky II"),"Roman numeral sequel resolved");
+  check(ShareImport.matchFilm(films,"dune 3","")==null,"do not substitute wrong sequel");
+  check(ShareImport.matchQuality("grinch","Dr. Seuss' The Grinch","2018")>=100,"publisher prefix accepted");
+  check(ShareImport.catalogQueries("grinch").contains("the grinch"),"try article when providers require it");
+  check(ShareImport.catalogQueries("interstelar").contains("inte"),"short query fallback for misspelling");
+  check(ShareImport.catalogQueries("the grinch 2018").contains("grinch"),"search catalog without article and year");
+  check(!ShareImport.panelMatches("grinch 2018","How the Grinch Stole Christmas","2000"),"wrong Google film year rejected");
+  check(!ShareImport.panelMatches("grinch 2018","The Grinch",""),"unverified year cannot override a catalog record");
+  check(ShareImport.panelMatches("grinch 2018","The Grinch","Nov 9, 2018"),"verified year and omitted article");
+  String correction="<div id='topstuff'>Showing results for <a id='fprsl' href='/search?q=interstellar+movie'>interstellar</a></div>";
+  check(!ShareImport.correctedQuery(Jsoup.parse(correction,google),"interstelar","").isEmpty(),"trusted Google correction used as query only");
+  check(ShareImport.correctedQuery(Jsoup.parse(correction,"https://example.org/search"),"interstelar","").isEmpty(),"ignore spelling suggestions on arbitrary sites");
+  check(ShareImport.correctedQuery(Jsoup.parse("<div id=topstuff>Showing results for <a href='/search?q=dune+3'>Dune 3</a></div>",google),"dune 2","").isEmpty(),"correction cannot change requested sequel");
+  try{
+   java.util.List<String> attempted=new java.util.ArrayList<>();
+   ShareImport.Film recovered=ShareImport.searchCandidates("grinch","2018",5,q->{
+    attempted.add(q);
+    return q.equals("the grinch")?java.util.Arrays.asList(new ShareImport.Film("The Grinch","2018","tt2709692")):java.util.Collections.emptyList();
+   });
+   check(recovered!=null&&recovered.title.equals("The Grinch")&&attempted.size()==2,"fallback provider query supplies omitted article");
+   attempted.clear();
+   recovered=ShareImport.searchCandidates("interstelar","2014",5,q->{
+    attempted.add(q);
+    if(q.equals("interstelar"))return java.util.Arrays.asList(new ShareImport.Film("Interstellar","2015","wrong-year"));
+    if(q.equals("inte"))return java.util.Arrays.asList(new ShareImport.Film("Interstellar","2014","right-year"),new ShareImport.Film("Internet","2014","wrong-title"));
+    return java.util.Collections.emptyList();
+   });
+   check(recovered!=null&&recovered.id.equals("right-year")&&attempted.contains("inte"),"prefix retrieval recovers typo without accepting wrong year");
+  }catch(Exception e){throw new AssertionError(e);}
+  System.out.println("Browser, Google, shared subject, redirect, year and flexible title checks passed.");
  }
 }

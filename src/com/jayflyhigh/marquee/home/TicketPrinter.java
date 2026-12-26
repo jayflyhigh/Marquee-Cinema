@@ -33,15 +33,16 @@ final class TicketPrinter extends FrameLayout {
     }
 
     TicketPrinter(Activity activity, Movie movie, SharedPreferences prefs, PosterImageLoader loader,
-                  boolean preview, Runnable finished) {
+                  Bitmap receipt, boolean preview, Runnable finished) {
         super(activity);
         this.finished=finished;
         accessibility=activity.getSystemService(AccessibilityManager.class);
         haptic=prefs.getBoolean("print.haptic",true);
         automatic=prefs.getBoolean("print.auto",false)||!prefs.getBoolean("print.swipe",true);
         fast=prefs.getBoolean("print.fast",false);
-        strip=new PrintStrip(movie.id,movie.tickets);
-        audio=new PrinterAudio(activity,prefs.getBoolean("print.sound",true));
+        strip=new PrintStrip(movie.receiptIdentity(),new int[]{1,0,0});
+        audio=new PrinterAudio(activity,prefs.getBoolean("print.sound",true),
+                PrinterVolume.from(prefs.getString(PrinterVolume.KEY,PrinterVolume.MEDIUM.name())));
         dialog=new Dialog(activity,android.R.style.Theme_Material_NoActionBar_Fullscreen);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         Window window=dialog.getWindow();
@@ -49,8 +50,8 @@ final class TicketPrinter extends FrameLayout {
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND|WindowManager.LayoutParams.FLAG_FULLSCREEN);
         window.setWindowAnimations(0);
         SafeArea.configure(window);
-        window.setStatusBarColor(0xff101216);
-        window.setNavigationBarColor(0xff101216);
+        window.setStatusBarColor(0xff121014);
+        window.setNavigationBarColor(0xff121014);
         safe=new FrameLayout(activity);
         addView(safe,new LayoutParams(-1,-1));
         SafeArea.attach(this,safe);
@@ -60,7 +61,7 @@ final class TicketPrinter extends FrameLayout {
         LinearLayout header=new LinearLayout(activity);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(18),0,dp(8),0);
-        TextView status=caption(preview?"Preview":ReceiptFormat.ticketCount(movie.tickets),15);
+        TextView status=caption(preview?"Preview":"Screening receipt",15);
         header.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         TextView skip=caption("Skip",16);
         skip.setMinHeight(dp(48));
@@ -69,9 +70,9 @@ final class TicketPrinter extends FrameLayout {
         skip.setBackgroundResource(android.R.drawable.list_selector_background);
         header.addView(skip);
         column.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        paper=new PaperView(activity,movie,loader);
+        paper=new PaperView(activity,movie,loader,receipt);
         column.addView(paper,new LinearLayout.LayoutParams(-1,0,1));
-        instruction=caption("Printing tickets…",16);
+        instruction=caption("Printing receipt…",16);
         instruction.setTextColor(Color.WHITE);
         instruction.setPadding(dp(10),0,dp(10),dp(16));
         instruction.setMinHeight(dp(76));
@@ -148,9 +149,9 @@ final class TicketPrinter extends FrameLayout {
         audio.stopFeed();
         audio.play(audio.latch,1);
         waiting=true;
-        instruction.setText(automatic?"Collecting tickets…":"↓\nSwipe down to collect your tickets.");
+        instruction.setText(automatic?"Collecting receipt…":"↓\nSwipe down to collect your receipt.");
         instruction.setOnClickListener(v->separate());
-        instruction.setContentDescription("Collect tickets");
+        instruction.setContentDescription("Collect receipt");
         idle();
         timeout();
     }
@@ -218,18 +219,18 @@ final class TicketPrinter extends FrameLayout {
         private float scale,slot,scroll,down,lastY,rawPull,railGrab;
         private boolean scrubbing,moved,canTear;
 
-        PaperView(Context context,Movie movie,PosterImageLoader loader) {
+        PaperView(Context context,Movie movie,PosterImageLoader loader,Bitmap receipt) {
             super(context);
             config=ViewConfiguration.get(context);
             fling=new OverScroller(context);
-            art=new TicketArt(movie,strip);
+            art=new TicketArt(movie,strip,receipt);
             image=new ImageView(context){
                 @Override public void setImageBitmap(Bitmap bitmap){
                     poster=bitmap;
                     invalidatePaper();
                 }
             };
-            loader.load(image,movie.poster.isEmpty()?movie.cover:movie.poster,360,540);
+            loader.load(image,movie.poster,360,540);
             setContentDescription(movie.title+", "+ReceiptFormat.date(movie.date)+", "+
                     ReceiptFormat.time(movie.minute)+", "+movie.location+", "+ReceiptFormat.ticketCount(movie.tickets));
             setOnClickListener(v->{if(accessibility!=null&&accessibility.isTouchExplorationEnabled())separate();});

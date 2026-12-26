@@ -26,12 +26,13 @@ final class ArtworkFiles {
    android.content.SharedPreferences prefs=c.getSharedPreferences("marquee",Context.MODE_PRIVATE);
    Set<String> used=new HashSet<>();JSONArray films=new JSONArray(prefs.getString("movies","[]"));
    for(int i=0;i<films.length();i++)collect(used,films.getJSONObject(i));
+   JSONArray history=new JSONArray(prefs.getString(ReceiptHistory.PREF,"[]"));for(int i=0;i<history.length();i++)collect(used,history.getJSONObject(i).getJSONObject("movie"));
    String draft=prefs.getString("draftState","");if(!draft.isEmpty())collect(used,new JSONObject(draft).getJSONObject("movie"));
    File[] files=new File(c.getFilesDir(),"art").listFiles();if(files==null)return;
    for(File f:files)if(f.isFile()&&owned(c,f)&&f.lastModified()<cutoff&&!used.contains(f.getCanonicalPath()))f.delete();
   }catch(Exception ignored){/* malformed records: do not delete anything */}
  }
  private static void collect(Set<String> used,JSONObject movie)throws IOException{
-  for(String key:new String[]{"poster","cover"}){String path=movie.optString(key);if(!path.isEmpty())used.add(new File(path).getCanonicalPath());}
+  String path=movie.optString("poster");if(!path.isEmpty())used.add(new File(path).getCanonicalPath());
  }
 }

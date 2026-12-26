@@ -32,7 +32,7 @@ public final class GoogleMetadata {
   // A search may include a trailing type or year as a qualifier.
   String query=PosterSearch.cleanTitle(expected);
   String plain=query.replaceFirst("(?i)\\s+(?:movie|film|tv show|series)$","").replaceFirst("\\s+(?:19|20)\\d{2}$","");
-  if(!expected.isEmpty()&&!PosterSearch.catalogTitleEquals(query,name)&&!PosterSearch.catalogTitleEquals(plain,name)&&!CoverSearch.movieAliasMatches(query,name)&&!PosterSearch.catalogTitleEquals(query+" movie",name)&&!PosterSearch.catalogTitleEquals(query+" film",name))return "";
+  if(!expected.isEmpty()&&!PosterSearch.metadataTitleEquals(query,name)&&!PosterSearch.metadataTitleEquals(plain,name)&&!CoverSearch.movieAliasMatches(query,name)&&!PosterSearch.catalogTitleEquals(query+" movie",name)&&!PosterSearch.catalogTitleEquals(query+" film",name))return "";
   return name;
  }
  public static MovieDetails parse(Document d,String expected,String release){

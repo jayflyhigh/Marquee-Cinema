@@ -6,7 +6,7 @@ import java.util.Random;
 
 /** The origin is the centre of the slot. The stock is 300 units wide. */
 final class TicketArt {
-    static final int MINT = 0xff9fe4d6, STOCK = 0xfff8f0e2, INK = 0xff242329, WINE = 0xff99233e;
+    static final int MINT = 0xffefb47c, STOCK = 0xfff3e3c9, INK = 0xff30201b, WINE = 0xff8a4937;
     private static final Typeface BOLD = Typeface.create("sans-serif", Typeface.BOLD);
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF posterBox = new RectF(16, 49, 104, 181);
@@ -22,7 +22,8 @@ final class TicketArt {
     private final String date, time, info;
     private final PrintStrip strip;
     private final float base;
-    final float height;
+    float height;
+    private Bitmap receipt;
     private final String[] serial, label;
 
     TicketArt(Movie movie, PrintStrip strip) {
@@ -57,6 +58,12 @@ final class TicketArt {
             paper.lineTo(x-4,height);
         }
         paper.close();
+    }
+
+    TicketArt(Movie movie, PrintStrip strip, Bitmap receipt) {
+        this(movie,strip);
+        this.receipt=receipt;
+        if(receipt!=null)height=300f*receipt.getHeight()/receipt.getWidth();
     }
 
     private static StaticLayout layout(String value, int size, int width) {
@@ -112,7 +119,7 @@ final class TicketArt {
         c.drawRoundRect(-163,-27,163,4,9,9,p);
         box(c,-160,-24,160,2,8,0xff050608);
         box(c,-151,-18,151,-16,1,0xff303438);
-        box(c,-148,-15,148,-14,1,led>0?0x609fe4d6:0xff16191c);
+        box(c,-148,-15,148,-14,1,led>0?0x60efb47c:0xff16191c);
     }
 
     void perforate(Canvas c,float y) {
@@ -150,12 +157,13 @@ final class TicketArt {
     }
 
     void ticket(Canvas c,int index,Bitmap poster,float bend) {
+        if(receipt!=null){ink(Color.WHITE);c.drawBitmap(receipt,null,new RectF(0,0,300,height),p);return;}
         ink(STOCK);
         c.drawPath(paper,p);
         ink(0x13826744);
         c.drawPoints(grain,p);
         text(c,"MARQUEE  CINEMA",16,27,13,154,WINE);
-        text(c,"FREE ADMISSION",189,27,11,95,INK);
+        text(c,"RECEIPT",189,27,11,95,INK);
         box(c,16,36,284,38,0,WINE);
         if (poster!=null) {
             int w=poster.getWidth(), h=poster.getHeight();
@@ -183,7 +191,7 @@ final class TicketArt {
         location.draw(c);
         c.restore();
         perforate(c,height-78);
-        text(c,label[index],16,height-54,13,200,INK);
+        text(c,"SCREENING RESERVED",16,height-54,13,200,INK);
         text(c,"FREE",247,height-54,14,37,WINE);
         barcode(c,serial[index],height-46);
         text(c,serial[index],16,height-10,10,255,INK);
@@ -210,13 +218,18 @@ final class TicketArt {
     private static final int[] CODES={0x034,0x121,0x061,0x160,0x031,0x130,0x070,0x025,0x124,0x064,
             0x109,0x049,0x148,0x019,0x118,0x058,0x085,0x094};
     private void barcode(Canvas c,String id,float y) {
-        float unit=260f/(13*(id.length()+2)), x=20;
         ink(INK);
+        drawBars(c,p,id,20,y,260,22);
+    }
+
+    static void drawBars(Canvas c,Paint p,String id,float x,float y,float width,float height) {
+        float unit=width/(13*(id.length()+2));
+        p.setColor(INK);
         for(int i=-1;i<=id.length();i++) {
             int code=CODES[i<0||i==id.length()?17:"0123456789ABCDEF-".indexOf(id.charAt(i))];
             for(int bit=8;bit>=0;bit--) {
                 float next=x+unit*(1+((code>>bit)&1));
-                if((bit&1)==0)c.drawRect(x,y,next,y+22,p);
+                if((bit&1)==0)c.drawRect(x,y,next,y+height,p);
                 x=next;
             }
             x+=unit;

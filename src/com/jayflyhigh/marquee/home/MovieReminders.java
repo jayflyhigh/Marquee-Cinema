@@ -145,7 +145,7 @@ public final class MovieReminders {
   Notification.Builder b=new Notification.Builder(c,channel(c,m)).setSmallIcon(com.jayflyhigh.marquee.cinema.R.drawable.ic_reminder)
     .setContentTitle("Showtime: "+m.title).setContentText(detail)
     .setCategory(Notification.CATEGORY_ALARM).setPriority(Notification.PRIORITY_HIGH).setWhen(due).setShowWhen(true).setAutoCancel(true).setContentIntent(click)
-    .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setColor(0xffa82843)
+    .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setColor(0xffefb47c)
     .addAction(new Notification.Action.Builder(null,"View Ticket",click).build())
     .addAction(new Notification.Action.Builder(null,"Dismiss",stopPi).build());
   Bitmap ticket=TicketNotificationImage.render(m,time);

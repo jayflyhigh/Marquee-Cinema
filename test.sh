@@ -77,3 +77,22 @@ java -cp build/tests:libs/jsoup-1.24.1.jar GooglePanelTest
 
 javac -cp build/tests -d build/tests src/com/jayflyhigh/marquee/home/PrintStrip.java tests/PrintStripTest.java
 java -cp build/tests com.jayflyhigh.marquee.home.PrintStripTest
+
+# Receipt printer loudness preserves the previous default and bounds the gain.
+javac -d build/tests src/com/jayflyhigh/marquee/home/PrinterVolume.java tests/PrinterVolumeTest.java
+java -cp build/tests com.jayflyhigh.marquee.home.PrinterVolumeTest
+
+javac -d build/tests src/com/jayflyhigh/marquee/home/ParallelLookup.java tests/ParallelLookupTest.java
+java -cp build/tests ParallelLookupTest
+
+javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/CatalogMetadata.java tests/CatalogMetadataTest.java
+java -cp build/tests:libs/jsoup-1.24.1.jar CatalogMetadataTest
+
+javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/MovieFactsCache.java tests/UnifiedMetadataTest.java
+java -cp build/tests:libs/jsoup-1.24.1.jar com.jayflyhigh.marquee.home.UnifiedMetadataTest
+
+javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/SearchIntelligence.java src/com/jayflyhigh/marquee/home/MovieSuggestions.java tests/MovieSuggestionsTest.java
+java -cp build/tests:libs/jsoup-1.24.1.jar com.jayflyhigh.marquee.home.MovieSuggestionsTest
+
+javac -cp libs/jsoup-1.24.1.jar:build/tests -d build/tests src/com/jayflyhigh/marquee/home/SuggestionPoster.java tests/SuggestionPosterTest.java
+java -cp build/tests:libs/jsoup-1.24.1.jar com.jayflyhigh.marquee.home.SuggestionPosterTest

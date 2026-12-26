@@ -43,7 +43,20 @@ public final class TmdbPosters {
  /** A candidate search result must tie the title and the poster to the same
   * movie/TV ID. Duplicated result tabs are deduplicated by ID. */
  public static Match searchMatch(Document d,String title,String release){
-  String base=base(d);if(!site(base)||!path(base).startsWith("/search"))return null;
+  return choose(searchCandidates(d),title,release);
+ }
+ public static Match metadataMatch(Document d,String title,String release){
+  String year=PosterSearch.releaseYear(title,release);Match best=null;
+  for(Match m:searchCandidates(d)){
+   if(!PosterSearch.metadataTitleEquals(title,m.title)&&!PosterSearch.metadataTitleEquals(title,m.originalTitle))continue;
+   if(!year.isEmpty()&&!year.equals(m.year))continue;
+   if(best!=null)return null;
+   best=m;
+  }
+  return best;
+ }
+ public static List<Match> searchCandidates(Document d){
+  String base=base(d);if(!site(base)||!path(base).startsWith("/search"))return Collections.emptyList();
   Map<String,Match> all=new LinkedHashMap<>();
   for(Element a:d.select("a[href]")){
    String u=a.absUrl("href"),id=mediaId(u);if(id.isEmpty())continue;
@@ -65,7 +78,7 @@ public final class TmdbPosters {
    Match prev=all.get(id);if(prev!=null){posters.addAll(prev.posters);if(y.isEmpty())y=prev.year;if(overview.isEmpty())overview=prev.overview;}
    all.put(id,new Match(u,actual,y,original,PosterSearch.rank(posters),overview));
   }
-  return choose(all.values(),title,release);
+  return new ArrayList<>(all.values());
  }
  private static Match choose(Collection<Match> matches,String title,String release){
   String expected=PosterSearch.releaseYear(title,release);
@@ -132,6 +145,14 @@ public final class TmdbPosters {
   return new MovieDetails(overview,String.join(", ",genres),rating,runtime,release);
  }
  /** Direct shared TMDB link: establish title/year on the actual page. */
+ public static Match directMetadataMatch(Document d,String title,String release){
+  String base=base(d);if(mediaId(base).isEmpty())return null;
+  Element meta=d.selectFirst("meta[property=og:title]");String actual=meta==null?"":meta.attr("content");
+  if(!PosterSearch.metadataTitleEquals(title,actual))return null;
+  String y=year(text(d.selectFirst(".tag.release_date, .release_date, .release")));
+  String expected=PosterSearch.releaseYear(title,release);if(!expected.isEmpty()&&!expected.equals(y))return null;
+  return new Match(base,actual,y,Collections.emptyList());
+ }
  public static Match directMatch(Document d,String title,String release){
   String base=base(d);if(mediaId(base).isEmpty())return null;
   Element meta=d.selectFirst("meta[property=og:title]");String actual=meta==null?"":meta.attr("content");

@@ -24,8 +24,29 @@ public final class V32Instrumentation extends Instrumentation {
    Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(context.getPackageName(),"com.jayflyhigh.marquee.home.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
    activity=startActivitySync(intent);idle();
    check(stage().equals("home"),"launch Movies");
+   main(()->{try{ViewGroup root=(ViewGroup)field(activity,"root");ViewGroup tabs=(ViewGroup)root.getChildAt(root.getChildCount()-1);String[] order={"Showtimes","Movies","Receipts","Add movie"};check(tabs.getChildCount()==order.length,"four bottom navigation tabs");for(int i=0;i<order.length;i++)check(order[i].contentEquals(tabs.getChildAt(i).getContentDescription()),"tab position "+i+": "+order[i]);}catch(Exception e){throw new RuntimeException(e);}});
+   offlineCatalog();
+   liveMovieSuggestions();
+   printerVolumeSetting();
    posterGestures();
+   posterLibrary();
    ListView list=(ListView)field(activity,"homeListView");check(list!=null&&list.getAdapter().getCount()==120&&list.getChildCount()<120,"home list virtualized");
+   main(()->{
+    View row=list.getChildAt(0);
+    View receipt=find(row,"Open Fixture 0 receipt",true);
+    View poster=find(row,"Expand Fixture 0 poster",true);
+    check(receipt!=null&&receipt.getWidth()>0,"featured screening has dedicated receipt button");
+    check(poster!=null&&poster.getWidth()>0,"featured screening has expandable poster");
+    check(Math.abs(poster.getWidth()*1.5f-poster.getHeight())<=1.5f,"featured poster keeps 2:3 proportions");
+    ImageView image=(ImageView)((ViewGroup)poster).getChildAt(1);
+    check(image.getScaleType()==ImageView.ScaleType.FIT_CENTER,"poster fits without cropping");
+    check(find(row,"3:00 PM",false)!=null,"featured showtime is visible");
+    if(list.getChildCount()>1){
+     View compact=list.getChildAt(1);
+     View compactPoster=find(compact,"Expand Fixture 1 poster",true);
+     check(compactPoster!=null&&Math.abs(compactPoster.getWidth()*1.5f-compactPoster.getHeight())<=1.5f,"compact row poster has 2:3 frame");
+    }
+   });
    clickDescription("Expand Fixture 0 poster");idle();check(stage().equals("home"),"poster does not open receipt");
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(400);idle();
    clickDescription("Open Fixture 0 receipt");idle();check(stage().equals("receipt"),"ticket opens receipt");
@@ -41,6 +62,15 @@ public final class V32Instrumentation extends Instrumentation {
    check(hour!=null&&minute!=null,"manual time fields visible");setText(hour,"9");setText(minute,"17");clickAccessible("PM");clickAccessible("Confirm");idle();
    check(stage().equals("tickets"),"custom time continues to tickets");check(((Integer)field(activity,"selectedMinute"))==1277,"exact custom time retained");
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();check(stage().equals("showtimes")&&((Integer)field(activity,"selectedMinute"))==1277,"Back retains custom time");
+   // Movie information can arrive while the user is choosing a showtime.
+   main(()->{try{
+    Object grid=field(activity,"timeContent"), date=field(activity,"day"), location=field(activity,"location");
+    invoke(activity,"renderMetadataHeader",new Class<?>[0]);
+    check(grid==field(activity,"timeContent"),"incremental details preserve the time grid");
+    check(date.equals(field(activity,"day"))&&location.equals(field(activity,"location"))&&((Integer)field(activity,"selectedMinute"))==1277,"late details preserve selected date, room and time");
+    invoke(activity,"renderMovieHeader",new Class<?>[0]);
+    check(grid==field(activity,"timeContent"),"poster arrival preserves the time grid");
+   }catch(Exception e){throw new RuntimeException(e);}});idle();
    // Start a genuine fresh import of the same movie, with a different screening ID.
    JSONObject original=movies().getJSONObject(0);
    String originalId=original.getString("id");
@@ -55,11 +85,11 @@ public final class V32Instrumentation extends Instrumentation {
    }catch(Exception e){throw new RuntimeException(e);}});idle();
    check(stage().equals("tickets"),"fresh import opens ticket selection");
    for(int i=0;i<6;i++)clickDescription("Add Adult ticket");
-   idle();clickText("Save");idle();
+   idle();clickText("Purchase and print receipt");idle();
    awaitDuplicateChoices();
    clickAccessible("Cancel");idle();
    check(stage().equals("tickets")&&movies().length()==120,"cancel retains draft without saving duplicate");
-   clickText("Save");idle();awaitDuplicateChoices();
+   clickText("Purchase and print receipt");idle();awaitDuplicateChoices();
    verifyPrinting();
    JSONArray films=movies();check(films.length()==121,"duplicate creates independent screening");
    JSONObject originalSaved=null,additional=null;
@@ -70,6 +100,46 @@ public final class V32Instrumentation extends Instrumentation {
    }
    check(originalSaved!=null&&originalSaved.getInt("minute")==originalMinute,"original screening time preserved");
    check(additional!=null&&additional.getInt("minute")==1277,"second screening has independent ID and time");
+   JSONArray history=new JSONArray(context.getSharedPreferences("marquee",0).getString("receiptHistory","[]"));
+   check(history.length()==121,"purchase creates exactly one archived receipt; reprint and preview do not duplicate history");
+   JSONObject last=history.getJSONObject(history.length()-1);check(last.getJSONObject("movie").getInt("minute")==1277&&last.getLong("issuedAt")>0,"new archive records original purchased showtime and issue date");
+   main(()->{try{invoke(activity,"home",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
+   clickDescription("Movies");idle();check(((ListView)field(activity,"homeListView")).getCount()==120,"two screenings of same movie appear once in collection");
+   clickDescription("Receipts");idle();check(((ListView)field(activity,"homeListView")).getCount()==121,"receipt history keeps both screenings");
+   clickDescription("View receipt for Fixture 0");idle();check(stage().equals("receipt")&&find((View)field(activity,"root"),"Reprint receipt",false)!=null,"archived receipt can be opened and reprinted");
+   check(find((View)field(activity,"root"),"Change showtime",false)==null,"archive is read-only, separate from screening editor");
+   sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();clickDescription("Showtimes");idle();
+
+   // Exercise Android's actual JSONObject catalog parser with a movie-only
+   // payload containing the correct film and an unrelated media result.
+   ClassLoader catalogLoader=activity.getClassLoader();
+   Class<?> importerType=catalogLoader.loadClass("com.jayflyhigh.marquee.home.Importer");
+   java.lang.reflect.Method apple=importerType.getDeclaredMethod("appleEntries",String.class);apple.setAccessible(true);
+   JSONObject appleFilm=new JSONObject().put("kind","feature-movie").put("trackId",101).put("trackName","Dr. Seuss' The Grinch")
+      .put("releaseDate","2018-11-09T08:00:00Z").put("primaryGenreName","Animation").put("contentAdvisoryRating","PG")
+      .put("trackTimeMillis",5160000).put("artworkUrl100","https://is1-ssl.mzstatic.com/image/thumb/fixture/100x100bb.jpg").put("longDescription","A fictional test synopsis for the catalog fixture.");
+   JSONArray appleResults=new JSONArray().put(new JSONObject().put("kind","album")).put(appleFilm);
+   java.util.List<?> records=(java.util.List<?>)apple.invoke(null,new JSONObject().put("results",appleResults).toString());
+   check(records.size()==1,"movie-only JSON parser");
+   check(((String)field(records.get(0),"poster")).endsWith("/600x900bb.jpg"),"Apple movie record supplies portrait artwork");
+   java.lang.reflect.Method imdb=importerType.getDeclaredMethod("imdbEntries",String.class);imdb.setAccessible(true);
+   String imageUrl="https://m.media-amazon.com/images/M/MV5Bfixture@._V1_.jpg";
+   JSONObject imdbFilm=new JSONObject().put("id","tt0133093").put("l","The Matrix").put("y",1999).put("qid","movie")
+     .put("i",new JSONObject().put("imageUrl",imageUrl).put("width",1000).put("height",1500));
+   JSONObject imdbWide=new JSONObject().put("id","tt0234215").put("l","The Matrix Reloaded").put("y",2003).put("qid","movie")
+     .put("i",new JSONObject().put("imageUrl",imageUrl).put("width",1500).put("height",1000));
+   List<?> imdbFilms=(List<?>)imdb.invoke(null,new JSONObject().put("d",new JSONArray().put(imdbFilm).put(imdbWide)).toString());
+   check(imdbFilms.size()==2&&imageUrl.equals(field(imdbFilms.get(0),"poster"))&&"".equals(field(imdbFilms.get(1),"poster")),"IMDb parser keeps only title-record portrait artwork");
+   JSONObject videoFilm=new JSONObject().put("id","tt0318403").put("l","The Lion King 1½").put("y",2004).put("qid","video")
+     .put("i",new JSONObject().put("imageUrl",imageUrl).put("width",580).put("height",892));
+   JSONObject videoGame=new JSONObject().put("id","tt10713136").put("l","The Lion King 1½").put("y",2003).put("qid","videoGame");
+   List<?> directVideo=(List<?>)imdb.invoke(null,new JSONObject().put("d",new JSONArray().put(videoFilm).put(videoGame)).toString());
+   check(directVideo.size()==1&&"tt0318403".equals(field(directVideo.get(0),"id"))&&imageUrl.equals(field(directVideo.get(0),"poster")),"Direct-to-video films and their posters are included; games are excluded");
+   Class<?> catalog=catalogLoader.loadClass("com.jayflyhigh.marquee.home.CatalogMetadata");
+   Object record=catalog.getMethod("choose",java.util.List.class,String.class,String.class).invoke(null,records,"The Grinch","2018");
+   check(record!=null,"2018 identity matches catalog prefix");
+   Object details=record.getClass().getMethod("details").invoke(record);
+   check(!(Boolean)details.getClass().getMethod("needsMore").invoke(details),"one catalog response completes all movie fields");
    // Validate portable archive round trip without leaving the test device.
    ClassLoader loader=activity.getClassLoader();
    Class<?> movieType=loader.loadClass("com.jayflyhigh.marquee.home.Movie");
@@ -78,15 +148,16 @@ public final class V32Instrumentation extends Instrumentation {
    Method render=pictureType.getDeclaredMethod("render",movieType,String.class);render.setAccessible(true);
    Bitmap ticket=(Bitmap)render.invoke(null,fixture,"3:00 PM");
    check(ticket!=null&&ticket.getWidth()==640&&ticket.getHeight()==360,"wide lock-screen ticket image");
-   check(ticket.getPixel(210,52)==0xfff6ecda&&ticket.getPixel(6,306)==0xff101216,"ticket paper and perforation");
+   check(ticket.getPixel(210,52)==0xfff3e3c9&&ticket.getPixel(6,306)==0xff121014,"ticket paper and perforation");
    ticket.recycle();
    Class<?> backup=loader.loadClass("com.jayflyhigh.marquee.home.BackupArchive");
    ByteArrayOutputStream bytes=new ByteArrayOutputStream();SharedPreferences prefs=context.getSharedPreferences("marquee",0);
-   Method export=backup.getDeclaredMethod("exportTo",Context.class,OutputStream.class,String.class,String.class,String.class);export.setAccessible(true);
-   export.invoke(null,context,bytes,films.toString(),prefs.getString("genres","[]"),prefs.getString("locations","[]"));
+   Method export=backup.getDeclaredMethod("exportTo",Context.class,OutputStream.class,String.class,String.class,String.class,String.class);export.setAccessible(true);
+   export.invoke(null,context,bytes,films.toString(),prefs.getString("genres","[]"),prefs.getString("locations","[]"),prefs.getString("receiptHistory","[]"));
    Method read=backup.getDeclaredMethod("read",Context.class,InputStream.class);read.setAccessible(true);
    Object restored=read.invoke(null,context,new ByteArrayInputStream(bytes.toByteArray()));
    check(((List<?>)field(restored,"movies")).size()==121,"backup restores all screenings");
+   check(((List<?>)field(restored,"receipts")).size()==121,"backup restores archived receipts");
    // With permission revoked, a due notification must not be marked delivered.
    if(Build.VERSION.SDK_INT>=33&&context.checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED){
     JSONObject first=films.getJSONObject(0);String id=first.getString("id");long due=System.currentTimeMillis()-60000;
@@ -117,7 +188,18 @@ public final class V32Instrumentation extends Instrumentation {
     && android.provider.Settings.Global.getFloat(resolver,"transition_animation_scale",1)==0
     && android.provider.Settings.Global.getFloat(resolver,"window_animation_scale",1)==0;
   try{
-   if(enable){getUiAutomation().setAnimationScale(1);idle();}
+   if(enable){
+    getUiAutomation().setAnimationScale(1);
+    // WindowManager applies the global setting and the app's animator scale asynchronously.
+    long deadline=SystemClock.uptimeMillis()+5000;
+    while((!android.animation.ValueAnimator.areAnimatorsEnabled() ||
+           android.provider.Settings.Global.getFloat(resolver,"animator_duration_scale",0)<=0)
+          && SystemClock.uptimeMillis()<deadline)Thread.sleep(50);
+    check(android.animation.ValueAnimator.areAnimatorsEnabled() &&
+      android.provider.Settings.Global.getFloat(resolver,"animator_duration_scale",0)>0,
+      "emulator applied animator scale before purchase");
+    idle();
+   }
    clickAccessible("Create another screening");idle();
    check(stage().equals("receipt"),"new purchase has a receipt before collection");
    Object printer=field(activity,"printer");
@@ -219,8 +301,8 @@ public final class V32Instrumentation extends Instrumentation {
     boolean clean=true,hasPaper=false,hasPoster=false;
     for(int yy=0;yy<h;yy++)for(int xx=0;xx<w;xx++){
      int pixel=preview.getPixel(xx,yy);
-     if(yy<topSafe||yy>=h-topSafe||xx<sideSafe||xx>=w-sideSafe)clean&=pixel==0xff101216;
-     hasPaper|=pixel==0xfff8f0e2;
+     if(yy<topSafe||yy>=h-topSafe||xx<sideSafe||xx>=w-sideSafe)clean&=pixel==0xff121014;
+     hasPaper|=pixel==0xfff3e3c9;
      hasPoster|=Color.green(pixel)>200&&Color.red(pixel)>140&&Color.red(pixel)<180&&Color.blue(pixel)>190;
     }
     check(clean,"entire exported PNG has unobstructed, generous top, bottom and side safe areas");
@@ -272,6 +354,78 @@ public final class V32Instrumentation extends Instrumentation {
   context.getSharedPreferences("marquee_reminders",0).edit().clear().commit();
  }
  /** Exercise the real View with pointer IDs, including lifting the first finger. */
+ private void offlineCatalog()throws Exception{
+  Class<?> type=Class.forName("com.jayflyhigh.marquee.home.OfflineMovieCatalog");Method get=type.getDeclaredMethod("get",Context.class);get.setAccessible(true);Object catalog=get.invoke(null,context);
+  invoke(catalog,"warm",new Class<?>[0]);check((Integer)invoke(catalog,"size",new Class<?>[0])>=5000,"bundled SQLite movie records");
+  for(String query:new String[]{"lion king 1/2","king lion 1.5","lion king 3 hakuna matata","li on ki ng 1/2","thelionking1½","lionking1/2"}){
+   List<?> rows=(List<?>)invoke(catalog,"search",new Class<?>[]{String.class},query);
+   check(!rows.isEmpty()&&((String)field(rows.get(0),"imdb")).contains("tt0318403"),"offline correct canonical identity: "+query);
+  }
+  for(String query:new String[]{"back to the future","backtothefuture","back to thefu ture","backtothefut"}){
+   List<?> rows=(List<?>)invoke(catalog,"search",new Class<?>[]{String.class},query);
+   check(!rows.isEmpty()&&((String)field(rows.get(0),"imdb")).contains("tt0088763"),"offline classic movie identity: "+query);
+  }
+ }
+ private void liveMovieSuggestions()throws Exception{
+  main(()->{try{invoke(activity,"addMovieDialog",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});
+  idle();
+  Object search=field(activity,"movieSearch");check(search!=null,"live movie search opens");
+  EditText query=(EditText)field(search,"query");ListView list=(ListView)field(search,"list");
+  // Rapid edits must not synchronously rank/rebuild every intermediate query.
+  main(()->{
+   for(String input:new String[]{"F","Fi","Fix","Fixt","Fixture","Fixture 1","Fixture 10","Fixture 9","Fixture 7"})query.setText(input);
+  });idle();
+  // Wait for the actual asynchronous local thumbnail decoder.
+  ImageView preview=null;
+  for(int i=0;i<15;i++){
+   View child=list.getChildAt(0);
+   if(child!=null){preview=(ImageView)field(child,"image");if(preview.getDrawable()!=null)break;}
+   Thread.sleep(150);waitForIdleSync();
+  }
+  check(preview!=null&&preview.getDrawable()!=null,"saved movie poster displays in live suggestions");
+  check(preview.getScaleType()==ImageView.ScaleType.FIT_CENTER&&Math.abs(preview.getWidth()*1.5f-preview.getHeight())<=1.5f,"suggestion poster has uncropped 2:3 frame");
+  main(()->{
+   check(list.getAdapter().getCount()>0,"saved movie matches appear after asynchronous local pass");
+   View row=list.getChildAt(0);check(row!=null,"suggestion list is visible");
+   check(find(row,"Fixture 7",false)!=null&&find(row,"2025",false)!=null,"result shows canonical title and release year");
+   int[] results=new int[2],field=new int[2];list.getLocationOnScreen(results);query.getLocationOnScreen(field);
+   check(list.getHeight()>0&&results[1]+list.getHeight()<=field[1],"scrolling suggestions stay above pinned search field");
+   list.performItemClick(row,0,list.getAdapter().getItemId(0));
+  });
+  idle();check(stage().equals("showtimes"),"tapping a suggestion opens showtimes directly");
+  Object movie=field(activity,"draft");
+  check("Fixture 7".equals(field(movie,"title"))&&((String)field(movie,"release")).contains("2025"),"selected suggestion retains exact title and year");
+  check(field(activity,"movieSearch")==null,"search closes and cancels pending results");
+  main(()->{try{invoke(activity,"home",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
+  check(stage().equals("home"),"home restored after suggestion test");
+ }
+ private void printerVolumeSetting()throws Exception{
+  SharedPreferences prefs=context.getSharedPreferences("marquee",0);
+  main(()->{try{invoke(activity,"printingMenu",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
+  clickAccessible("Low printer volume");idle();
+  check("LOW".equals(prefs.getString("print.volume","")),"low printer volume saved");
+  clickAccessible("High printer volume");idle();
+  check("HIGH".equals(prefs.getString("print.volume","")),"high printer volume saved");
+  sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();
+  main(()->{try{invoke(activity,"printingMenu",new Class<?>[0]);}catch(Exception e){throw new RuntimeException(e);}});idle();
+  AccessibilityNodeInfo selected=search(getUiAutomation().getRootInActiveWindow(),"High printer volume",false);
+  check(selected!=null&&selected.isChecked(),"volume selection restored in settings");
+  clickAccessible("Medium printer volume");idle();
+  check("MEDIUM".equals(prefs.getString("print.volume","")),"medium volume saved");
+  sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);idle();
+ }
+ private void posterLibrary()throws Exception{
+  ListView list=(ListView)field(activity,"homeListView");
+  check(list.getCount()==120&&list.getChildCount()<120,"showtime list recycles offscreen artwork");
+  check(!movies().getJSONObject(0).has("cover"),"legacy cover references removed on migration");
+  clickDescription("Movies");idle();
+  check(field(activity,"homeListView") instanceof ListView,"Movies uses compact portrait list");
+  check(((ListView)field(activity,"homeListView")).getCount()==120,"all saved movies remain accessible");
+  check(((ListView)field(activity,"homeListView")).getChildAt(0).getClass().getSimpleName().equals("CollectionRow"),"Movies rows show movie library information");
+  clickDescription("Receipts");idle();check(((ListView)field(activity,"homeListView")).getCount()==120,"all old saved receipts remain accessible");
+  check(((ListView)field(activity,"homeListView")).getChildAt(0).getClass().getSimpleName().equals("ReceiptHistoryRow"),"Receipts use a separate receipt history layout");
+  clickDescription("Showtimes");idle();check("Drama".equals(field(activity,"activeGenre")),"tabs retain the genre filter");
+ }
  private void posterGestures(){
   main(()->{
    try{

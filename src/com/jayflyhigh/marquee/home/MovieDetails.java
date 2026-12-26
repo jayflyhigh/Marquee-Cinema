@@ -44,7 +44,7 @@ public final class MovieDetails {
   if(s.matches("(?:18|19|20)\\d{2}"))return s;
   Matcher numeric=Pattern.compile("\\b(\\d{1,2}/\\d{1,2}/(?:18|19|20)\\d{2})\\b").matcher(s);
   if(numeric.find())try{return LocalDate.parse(numeric.group(1),DateTimeFormatter.ofPattern("M/d/uuuu",Locale.US).withResolverStyle(ResolverStyle.STRICT)).format(DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US));}catch(Exception ignored){}
-  String formatted=MovieFormat.release(s);
+  String formatted=MovieFormat.release(s.replaceFirst("(?i),?\\s+(?:Original|Limited|Wide|Re-release|Streaming)$",""));
   try{return LocalDate.parse(formatted,DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US).withResolverStyle(ResolverStyle.STRICT)).format(DateTimeFormatter.ofPattern("MMM d, uuuu",Locale.US));}catch(Exception ignored){return "";}
  }
  public static boolean fullRelease(String s){return !releaseDate(s).isEmpty()&&!releaseDate(s).matches("\\d{4}");}
@@ -63,6 +63,14 @@ public final class MovieDetails {
  }
  public static String synopsis(String s){return s!=null&&s.trim().length()>=20&&hasDescription(s)?s.trim():"";}
  public MovieDetails fill(MovieDetails next){return new MovieDetails(description.isEmpty()?next.description:description,genre.isEmpty()?next.genre:genre,rating.isEmpty()?next.rating:rating,duration.isEmpty()?next.duration:duration,betterRelease(release,next.release));}
+ /** Merge independent sources without borrowing facts from another release. */
+ public MovieDetails fillVerified(MovieDetails next){
+  String a=PosterSearch.releaseYear("",release),b=PosterSearch.releaseYear("",next.release);
+  return !a.isEmpty()&&!b.isEmpty()&&!a.equals(b)?this:fill(next);
+ }
+ public boolean sameAs(MovieDetails other){
+  return description.equals(other.description)&&genre.equals(other.genre)&&rating.equals(other.rating)&&duration.equals(other.duration)&&release.equals(other.release);
+ }
  private static String text(Element e){return e==null?"":e.text().trim();}
  private static boolean rtPage(String actual,String matched){
   try{URL a=new URL(actual),m=new URL(matched);String ap=a.getPath().replaceFirst("/$",""),mp=m.getPath().replaceFirst("/pictures$","").replaceFirst("/$","");
@@ -74,14 +82,14 @@ public final class MovieDetails {
   if(!rtPage(base,matched))return new MovieDetails("","");
   Element meta=d.selectFirst("meta[property=og:title]");
   String name=meta==null?"":meta.attr("content").replaceFirst("(?i)\\s*\\|\\s*Rotten Tomatoes$","");
-  if(!PosterSearch.catalogTitleEquals(title,name)&&!CoverSearch.movieAliasMatches(title,name))return new MovieDetails("","");
+  if(!PosterSearch.metadataTitleEquals(title,name)&&!CoverSearch.movieAliasMatches(title,name))return new MovieDetails("","");
   String desc=synopsis(text(d.selectFirst("[data-qa=synopsis-value], [data-qa=movie-info-synopsis], [slot=synopsis]")));
   LinkedHashSet<String> genres=new LinkedHashSet<>();String rating="",runtime="",release="",streamDate="";
   for(Element label:d.select("[data-qa=item-label]")){
    String key=text(label).toLowerCase(Locale.ROOT);
    Element dt=label.closest("dt");Element dd=dt==null?null:dt.nextElementSibling();
    if(dd==null||!dd.tagName().equals("dd"))continue;
-   if(key.equals("genre"))for(Element g:dd.select("[data-qa=item-value]")){if(!text(g).isEmpty())genres.add(text(g));}
+   if(key.equals("genre")||key.equals("genres")){for(Element g:dd.select("[data-qa=item-value]")){if(!text(g).isEmpty())genres.add(text(g));}if(genres.isEmpty()&&!text(dd).isEmpty())genres.add(text(dd));}
    else if(key.equals("rating")||key.equals("content rating"))rating=text(dd);
    else if(key.equals("runtime")||key.equals("running time"))runtime=text(dd);
    else if(key.equals("release date (theaters)")||key.equals("release date")||key.equals("premiere date")||key.equals("first aired"))release=text(dd);

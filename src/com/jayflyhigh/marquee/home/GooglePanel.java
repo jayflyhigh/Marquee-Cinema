@@ -24,7 +24,7 @@ public final class GooglePanel {
  }
  public static String page(String raw){
   String url=ShareImport.target(ShareImport.url(raw));
-  if(allowed(url,true))return url;
+  if(allowed(url,true))return ShareImport.canonicalSearch(url,raw);
   if(!ShareImport.needsCatalog(url,raw))return "";
   String hint=ShareImport.title(url,raw);
   return hint.isEmpty()?"":GoogleMetadata.searchUrl(hint,ShareImport.year(url,raw));

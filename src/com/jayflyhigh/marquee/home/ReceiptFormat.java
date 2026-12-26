@@ -48,29 +48,29 @@ public final class ReceiptFormat {
  /** Self-contained, responsive email markup with no external artwork or tracking. */
  public static String shareHtml(String title,String savedDate,int minute,String location,int[] counts){
   String room=location==null||location.trim().isEmpty()?"Location not set":location.trim();
-  StringBuilder out=new StringBuilder("<div style='font-family:Arial,Helvetica,sans-serif;color:#252129;background:#ffffff;padding:12px;'>");
-  out.append("<table role='presentation' cellpadding='0' cellspacing='0' width='100%' style='max-width:560px;margin:auto;border:1px solid #ded0c0;background:#f8f0e2;border-radius:12px;overflow:hidden;'>")
-     .append("<tr><td style='padding:23px 24px 18px;border-top:5px solid #a82843;'>")
-     .append("<div style='font-size:13px;font-weight:bold;letter-spacing:2px;color:#a82843;'>MARQUEE CINEMA</div>")
-     .append("<div style='font-size:12px;color:#685b54;margin-top:6px;'>SCREENING RECEIPT</div>")
+  StringBuilder out=new StringBuilder("<div style='font-family:Arial,Helvetica,sans-serif;color:#30201b;background:#ffffff;padding:12px;'>");
+  out.append("<table role='presentation' cellpadding='0' cellspacing='0' width='100%' style='max-width:560px;margin:auto;border:1px solid #ded0c0;background:#f3e3c9;border-radius:12px;overflow:hidden;'>")
+     .append("<tr><td style='padding:23px 24px 18px;border-top:5px solid #8a4937;'>")
+     .append("<div style='font-size:13px;font-weight:bold;letter-spacing:2px;color:#8a4937;'>MARQUEE CINEMA</div>")
+     .append("<div style='font-size:12px;color:#76594b;margin-top:6px;'>SCREENING RECEIPT</div>")
      .append("<div style='font-size:25px;font-weight:bold;line-height:1.28;margin-top:18px;overflow-wrap:anywhere;'>").append(html(value(title))).append("</div>")
      .append("</td></tr><tr><td style='padding:0 24px 20px;'>")
-     .append("<table role='presentation' cellpadding='0' cellspacing='0' width='100%' style='border-top:1px dashed #c7b7a3;'>")
-     .append("<tr><td style='padding-top:18px;font-size:11px;font-weight:bold;color:#a82843;letter-spacing:1px;'>SHOWTIME</td></tr>")
+     .append("<table role='presentation' cellpadding='0' cellspacing='0' width='100%' style='border-top:1px dashed #c0a995;'>")
+     .append("<tr><td style='padding-top:18px;font-size:11px;font-weight:bold;color:#8a4937;letter-spacing:1px;'>SHOWTIME</td></tr>")
      .append("<tr><td style='font-size:16px;padding-top:6px;'>").append(html(date(savedDate))).append("</td></tr>")
-     .append("<tr><td style='font-size:32px;font-weight:bold;color:#252129;padding-top:4px;'>").append(html(time(minute))).append("</td></tr>")
-     .append("<tr><td style='font-size:11px;font-weight:bold;color:#a82843;letter-spacing:1px;padding-top:18px;'>LOCATION</td></tr>")
+     .append("<tr><td style='font-size:32px;font-weight:bold;color:#30201b;padding-top:4px;'>").append(html(time(minute))).append("</td></tr>")
+     .append("<tr><td style='font-size:11px;font-weight:bold;color:#8a4937;letter-spacing:1px;padding-top:18px;'>LOCATION</td></tr>")
      .append("<tr><td style='font-size:17px;font-weight:bold;padding-top:6px;overflow-wrap:anywhere;'>").append(html(room)).append("</td></tr>")
      .append("</table></td></tr><tr><td style='padding:0 24px 20px;'>")
-     .append("<table role='presentation' cellpadding='0' cellspacing='0' width='100%' style='border-top:1px dashed #c7b7a3;'>")
-     .append("<tr><td colspan='2' style='font-size:11px;font-weight:bold;color:#a82843;letter-spacing:1px;padding:18px 0 10px;'>TICKETS</td></tr>");
+     .append("<table role='presentation' cellpadding='0' cellspacing='0' width='100%' style='border-top:1px dashed #c0a995;'>")
+     .append("<tr><td colspan='2' style='font-size:11px;font-weight:bold;color:#8a4937;letter-spacing:1px;padding:18px 0 10px;'>TICKETS</td></tr>");
   for(TicketLine line:tickets(counts)){
    out.append("<tr><td style='font-size:15px;padding:5px 0;'>").append(html(line.label()))
-      .append("</td><td align='right' style='font-size:15px;font-weight:bold;color:#685b54;'>FREE</td></tr>");
+      .append("</td><td align='right' style='font-size:15px;font-weight:bold;color:#76594b;'>FREE</td></tr>");
   }
-  out.append("<tr><td style='border-top:1px dashed #c7b7a3;padding-top:15px;font-size:14px;font-weight:bold;'>")
-     .append(html(ticketCount(counts))).append("</td><td align='right' style='border-top:1px dashed #c7b7a3;padding-top:15px;font-size:24px;font-weight:bold;color:#a82843;'>FREE</td></tr>")
-     .append("</table></td></tr><tr><td style='background:#252129;color:#f8f0e2;padding:17px 24px;font-size:13px;letter-spacing:.4px;'>Enjoy your home cinema showtime.</td></tr></table></div>");
+  out.append("<tr><td style='border-top:1px dashed #c0a995;padding-top:15px;font-size:14px;font-weight:bold;'>")
+     .append(html(ticketCount(counts))).append("</td><td align='right' style='border-top:1px dashed #c0a995;padding-top:15px;font-size:24px;font-weight:bold;color:#8a4937;'>FREE</td></tr>")
+     .append("</table></td></tr><tr><td style='background:#30201b;color:#f3e3c9;padding:17px 24px;font-size:13px;letter-spacing:.4px;'>Enjoy your home cinema showtime.</td></tr></table></div>");
   return out.toString();
  }
  public static String compactMovieInfo(String rating,String runtime){

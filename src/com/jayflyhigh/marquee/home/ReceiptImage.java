@@ -20,10 +20,10 @@ import java.util.List;
  * Layout is measured and painted in fixed document units on a background worker.
  */
 final class ReceiptImage {
-    static final int FRAME = 0xff101216;
-    static final int PAPER = 0xfff8f0e2;
-    private static final int INK = 0xff252129, MUTED = 0xff685b54,
-            WINE = 0xffa82843, RULE = 0xffc7b7a3;
+    static final int FRAME = 0xff121014;
+    static final int PAPER = 0xfff3e3c9;
+    private static final int INK = 0xff30201b, MUTED = 0xff76594b,
+            WINE = 0xff8a4937, RULE = 0xffc0a995;
     private static final int LEFT = 24, RIGHT = ReceiptExportLayout.PAPER_WIDTH - 24;
     private static final int WIDTH = RIGHT - LEFT;
     private static final int MAX_TEXT_LENGTH = 30_000;
@@ -94,9 +94,9 @@ final class ReceiptImage {
     }
 
     private void compose(Data d, Bitmap poster) {
-        centered("MARQUEE CINEMA", 18, WINE, true);
+        centered("marquee.", 26, INK, true);
         y += 3;
-        centered("SCREENING RECEIPT", 11, MUTED, true);
+        centered("C I N E M A", 11, WINE, true);
         y += 18;
         line(d.title, 29, INK, true);
         if (!d.meta.isEmpty()) { y += 6; line(d.meta, 13, MUTED, true); }
@@ -121,24 +121,15 @@ final class ReceiptImage {
         if (poster != null) y = Math.max(y, artTop + artHeight);
         divider();
 
-        line("TICKETS", 12, WINE, true);
+        pair("Guests", Integer.toString(java.util.Arrays.stream(d.tickets).sum()), 15, WINE, true);
         y += 9;
-        List<ReceiptFormat.TicketLine> tickets = ReceiptFormat.tickets(d.tickets);
-        if (tickets.isEmpty()) line("No tickets saved", 15, MUTED, false);
-        for (ReceiptFormat.TicketLine ticket : tickets) {
-            pair(ticket.label(), "FREE", 15, INK, true);
+        String[] guests = {"Adults", "Children", "Seniors"};
+        for (int i = 0; i < guests.length; i++) {
+            pair(guests[i], Integer.toString(i < d.tickets.length ? d.tickets[i] : 0), 14, INK, false);
             y += 5;
         }
         divider();
-        line("TOTAL", 11, MUTED, true);
-        y += 4;
-        pair(ReceiptFormat.ticketCount(d.tickets), "FREE", 23, WINE, true);
-        if (d.alarm != null && !d.alarm.isEmpty()) {
-            divider();
-            line("SHOWTIME ALARM", 11, WINE, true);
-            y += 5;
-            line(d.alarm, 14, INK, false);
-        }
+        centered("YOUR HOME CINEMA EXPERIENCE", 11, MUTED, true);
         if (!d.description.isEmpty()) {
             divider();
             line("ABOUT THE MOVIE", 11, WINE, true);
